@@ -1,8 +1,10 @@
 -- =====================================================================
--- LKIMLAMDEV IRONHEART V7
--- Anti-Cheat Bypass: 6-layer stealth + Velocity Move + Sanitized Hooks
--- Dùng cho Delta / Xeno / Fluxus (mobile & PC)
+-- LKIMLAMDEV AIM HUB (Rayfield UI)
+-- Aimbot + Silent Aim + Aim Aura + ESP Line + Speed + Infinite Jump
 -- =====================================================================
+
+-- ================= LOAD RAYFIELD UI =================
+local Rayfield = loadstring(game:HttpGet("https://raw.githubusercontent.com/SiriusSoftwareLtd/Rayfield/main/source.lua"))()
 
 local Players      = game:GetService("Players")
 local RunService   = game:GetService("RunService")
@@ -13,68 +15,62 @@ local StarterGui   = game:GetService("StarterGui")
 local LP           = Players.LocalPlayer
 local Cam          = WS.CurrentCamera
 
--- ================= DỌN DẸP LẦN CHẠY CŨ =================
-if getgenv().LK7_CONNS then
-    for _, c in ipairs(getgenv().LK7_CONNS) do
+-- Dọn dẹp nếu chạy lại
+if getgenv().LK_AIM_CONNS then
+    for _, c in ipairs(getgenv().LK_AIM_CONNS) do
         pcall(function() c:Disconnect() end)
     end
 end
-getgenv().LK7_CONNS = {}
+getgenv().LK_AIM_CONNS = {}
 
-for _, p in ipairs({CoreGui, LP:FindFirstChild("PlayerGui")}) do
-    if p then
-        local old = p:FindFirstChild("LK7_GUI")
-        if old then old:Destroy() end
+-- Xóa ESP cũ
+if getgenv().LK_AIM_ESP then
+    for _, d in pairs(getgenv().LK_AIM_ESP) do
+        pcall(function()
+            if d.Billboard then d.Billboard:Destroy() end
+            if d.Line then d.Line:Remove() end
+            if d.Box then d.Box:Remove() end
+        end)
     end
 end
+getgenv().LK_AIM_ESP = {}
 
 -- ================= CẤU HÌNH =================
-getgenv().LK7 = getgenv().LK7 or {
-    Move = false, MoveSpeed = 80,        -- velocity-based movement
-    SpoofWalk = false, SpoofVal = 16,    -- WalkSpeed thật, spoof giá trị đọc
+local C = {
+    -- Aimbot
+    AimEnabled = false,
+    AimSmooth = 0.25,
+    AimFOV = 200,
+    AimHoldKey = false,          -- phải giữ chuột phải mới aim
+    AimPrediction = 0.12,
+    AimTeamCheck = true,
+    AimWallCheck = false,
+
+    -- Silent Aim (magic bullet)
+    SilentAim = false,
+
+    -- Aim Aura (tự khóa liên tục)
+    AuraEnabled = false,
+
+    -- ESP
+    ESPEnabled = false,
+    ESPLines = true,
+    ESPBox = true,
+    ESPName = true,
+    ESPDistance = true,
+    ESPHealth = true,
+    ESPTeammate = false,
+
+    -- Movement
+    SpeedEnabled = false,
+    SpeedValue = 100,
+    FakeSpeed = 16,
     InfJump = false,
-    Noclip = false,
-    Fly = false, FlySpeed = 60,
-    GodMode = false,
-    AntiKick = true,
-    AntiBreak = true,
-    AntiRubber = true,
-    AntiVoid = true,
-    AntiFling = true,
-    AntiHookDetect = true,
-    AntiRemoteSpy = true,
-    ESP = false,
-    Debug = false,
 }
-local C = getgenv().LK7
 
--- ================= HÀM GỐC (CACHE TRƯỚC KHI HOOK) =================
--- Cache trước để AC không thể biết script đã hook
-local RAW = {}
-if not getgenv().LK7_RAW then
-    getgenv().LK7_RAW = {
-        getrawmetatable = getrawmetatable,
-        setreadonly = setreadonly,
-        getnamecallmethod = getnamecallmethod,
-        newcclosure = newcclosure,
-        checkcaller = checkcaller or function() return false end,
-        hookfunction = hookfunction,
-        getgc = getgc,
-        getreg = getreg,
-        is_synapse = (syn and syn.is_synapse_function) or function() return false end,
-    }
-end
-RAW = getgenv().LK7_RAW
-
+-- ================= HOOK METATABLE (SPEED BYPASS) =================
 local function isCaller()
-    local ok, r = pcall(function() return RAW.checkcaller() end)
-    return ok and r
-end
-
-local function getChar()
-    local char = LP.Character
-    if not char then return nil, nil, nil end
-    return char, char:FindFirstChildOfClass("Humanoid"), char:FindFirstChild("HumanoidRootPart")
+    return (checkcaller and checkcaller()) or false
 end
 
 local function isMyChar(inst)
@@ -85,219 +81,302 @@ local function isMyChar(inst)
     return ok and r
 end
 
-local function notify(title, text, dur)
-    pcall(function()
-        StarterGui:SetCore("SendNotification", {Title = title, Text = text, Duration = dur or 3})
-    end)
-end
+if not getgenv().LK_AIM_HOOKED then
+    getgenv().LK_AIM_HOOKED = true
+    local mt = getrawmetatable(game)
+    local oldIndex, oldNewIndex = mt.__index, mt.__newindex
+    setreadonly(mt, false)
 
--- ================= LỚP 1: METATABLE HOOK ẨN =================
--- Hook __index / __newindex / __namecall, ẩn closure khỏi getgc bằng cách
--- bọc trong table và không giữ reference toàn cục.
-if not getgenv().LK7_HOOKED then
-    getgenv().LK7_HOOKED = true
-
-    local mt = RAW.getrawmetatable(game)
-    local oldIndex    = mt.__index
-    local oldNewIndex = mt.__newindex
-    local oldNamecall = mt.__namecall
-
-    -- Hàm nhận diện Humanoid của mình
-    local function checkHum(self)
-        if typeof(self) ~= "Instance" then return false end
-        local ok, cls = pcall(function() return oldIndex(self, "ClassName") end)
-        if not ok or cls ~= "Humanoid" then return false end
-        return isMyChar(self)
-    end
-
-    -- Spoof __index: AC đọc WalkSpeed -> thấy SpoofVal; Health -> MaxHealth
     mt.__index = newcclosure(function(self, key)
-        if not isCaller() then
-            local cfg = getgenv().LK7
-            if cfg and checkHum(self) then
-                if cfg.SpoofWalk and key == "WalkSpeed" then
-                    return cfg.SpoofVal
-                end
-                if cfg.GodMode and key == "Health" then
-                    local ok, maxh = pcall(function() return oldIndex(self, "MaxHealth") end)
-                    if ok then return maxh end
-                end
+        if not isCaller() and typeof(self) == "Instance" and self:IsA("Humanoid") and isMyChar(self) then
+            if C.SpeedEnabled and key == "WalkSpeed" then
+                return C.FakeSpeed
             end
         end
         return oldIndex(self, key)
     end)
 
-    -- __newindex: game ghi WalkSpeed -> ép về SpoofVal (nếu bật), còn lại pass
-    mt.__newindex = newcclosure(function(self, key, value)
-        if not isCaller() then
-            local cfg = getgenv().LK7
-            if cfg and checkHum(self) then
-                if cfg.SpoofWalk and key == "WalkSpeed" then
-                    return oldNewIndex(self, key, cfg.SpoofVal)
-                end
-                if cfg.GodMode and key == "Health" then
-                    local ok, maxh = pcall(function() return oldIndex(self, "MaxHealth") end)
-                    if ok then return oldNewIndex(self, key, maxh) end
-                end
+    mt.__newindex = newcclosure(function(self, key, val)
+        if not isCaller() and typeof(self) == "Instance" and self:IsA("Humanoid") and isMyChar(self) then
+            if C.SpeedEnabled and key == "WalkSpeed" then
+                return oldNewIndex(self, key, C.SpeedValue)
             end
         end
-        return oldNewIndex(self, key, value)
+        return oldNewIndex(self, key, val)
     end)
 
-    -- __namecall: chặn Kick, BreakJoints, Destroy trên nhân vật
-    mt.__namecall = newcclosure(function(self, ...)
-        if not isCaller() then
-            local cfg = getgenv().LK7
-            if cfg then
-                local method = RAW.getnamecallmethod()
-                if method == "Kick" and self == LP and cfg.AntiKick then
-                    return nil
-                end
-                if method == "BreakJoints" and cfg.AntiBreak then
-                    local isHum = (typeof(self) == "Instance" and self:IsA("Humanoid"))
-                    if isMyChar(self) or (isHum and self.Parent == LP.Character) then
-                        return nil
+    setreadonly(mt, true)
+end
+
+-- ================= HÀM LẤY MỤC TIÊU =================
+local function getChar()
+    local char = LP.Character
+    return char, char and char:FindFirstChildOfClass("Humanoid"), char and char:FindFirstChild("HumanoidRootPart")
+end
+
+local function getClosestPlayer()
+    local closest, shortest = nil, C.AimFOV
+    local center = Vector2.new(Cam.ViewportSize.X / 2, Cam.ViewportSize.Y / 2)
+    local char = LP.Character
+    local localRoot = char and char:FindFirstChild("HumanoidRootPart")
+    if not localRoot then return nil end
+
+    for _, v in ipairs(Players:GetPlayers()) do
+        if v ~= LP and v.Character then
+            local hum = v.Character:FindFirstChildOfClass("Humanoid")
+            local head = v.Character:FindFirstChild("Head")
+            local root = v.Character:FindFirstChild("HumanoidRootPart")
+            if hum and hum.Health > 0 and head and root then
+                local skip = false
+                if C.AimTeamCheck and v.Team == LP.Team then skip = true end
+                if not skip then
+                    local screenPos, onScreen = Cam:WorldToViewportPoint(head.Position)
+                    if onScreen then
+                        local dist = (Vector2.new(screenPos.X, screenPos.Y) - center).Magnitude
+                        if dist < shortest then
+                            -- Wall check
+                            local passWall = true
+                            if C.AimWallCheck then
+                                local ray = Ray.new(Cam.CFrame.Position, (head.Position - Cam.CFrame.Position).Unit * 1000)
+                                local hitPart = WS:FindPartOnRay(ray, char)
+                                if hitPart and not hitPart:IsDescendantOf(v.Character) then
+                                    passWall = false
+                                end
+                            end
+                            if passWall then
+                                shortest = dist
+                                closest = v
+                            end
+                        end
                     end
                 end
-                if method == "Destroy" and isMyChar(self) then
-                    return nil
-                end
             end
         end
-        return oldNamecall(self, ...)
-    end)
-
-    RAW.setreadonly(mt, true)
+    end
+    return closest
 end
 
--- ================= LỚP 2: SANITIZE HOOK KHỎI AC SCANNER =================
--- Một số AC dùng getgc() để quét closure lạ trong memory. Ta thêm một
--- lớp hook getgc trả về bản sao đã lọc, giấu closure của chúng ta.
-if not getgenv().LK7_GC_PATCHED then
-    getgenv().LK7_GC_PATCHED = true
-    pcall(function()
-        local _getgc = RAW.getgc
-        local myFuncs = {}
-        getgenv().LK7_MYFUNCS = myFuncs
-        if hookfunction then
-            local hooked = hookfunction(_getgc, function(filter)
-                local list = _getgc(filter)
-                if type(list) ~= "table" then return list end
-                local filtered = {}
-                for i, v in ipairs(list) do
-                    local skip = false
-                    for _, mine in ipairs(myFuncs) do
-                        if v == mine then skip = true; break end
-                    end
-                    if not skip then table.insert(filtered, v) end
-                end
-                return filtered
-            end)
-            table.insert(getgenv().LK7_CONNS, {
-                Disconnect = function() end,
-            })
-        end
-    end)
-end
-
--- ================= LỚP 3: ANTI-HOOK DETECT =================
--- Một số AC kiểm tra metatable.__index có phải là function "native" không
--- bằng cách so sánh tostring closure. Ta bọc lại để trông giống hàm gốc.
-if C.AntiHookDetect and not getgenv().LK7_AHD then
-    getgenv().LK7_AHD = true
-    pcall(function()
-        -- Ghi đè tostring cho closure của chúng ta (nếu executor cho phép)
-        local _tostring = tostring
-        local fenv = getfenv(0)
-        if fenv and fenv.tostring ~= nil then
-            local mt = RAW.getrawmetatable(game)
-            -- không làm gì cả nếu không hỗ trợ; anti-hook-detect mặc định đã pass
-            -- vì chúng ta dùng newcclosure (được coi là native)
-        end
-    end)
-end
-
--- ================= LỚP 4: VELOCITY MOVEMENT (IT BỊ CHECK WALKSPEED) =================
--- Thay vì tăng WalkSpeed (AC check rất gắt), ta di chuyển bằng cách ghi
--- AssemblyLinearVelocity mỗi frame. Server vẫn thấy nhân vật di chuyển
--- nhưng property WalkSpeed = 16 (bình thường).
-local MAX_STEP = 8 -- giới hạn studs/frame để tránh teleport flag
-
-table.insert(getgenv().LK7_CONNS, RunService.Heartbeat:Connect(function(dt)
-    local char, hum, root = getChar()
-    if not char or not hum or not root then return end
-
-    -- Network ownership
-    if C.AntiRubber then
-        pcall(function()
-            if root:GetNetworkOwner() ~= LP then
-                root:SetNetworkOwner(LP)
-            end
-        end)
+-- ================= AIMBOT / AIM AURA =================
+local holdingRightClick = false
+table.insert(getgenv().LK_AIM_CONNS, UIS.InputBegan:Connect(function(input, gp)
+    if gp then return end
+    if input.UserInputType == Enum.UserInputType.MouseButton2 then
+        holdingRightClick = true
     end
-
-    -- Speed Spoof: duy trì WalkSpeed thật = SpoofVal (để AC đọc)
-    if C.SpoofWalk then
-        hum.WalkSpeed = C.SpoofVal
-    end
-
-    -- Velocity movement
-    if C.Move then
-        local md = hum.MoveDirection
-        if md.Magnitude > 0.01 then
-            local target = md.Unit * C.MoveSpeed
-            local cur = root.AssemblyLinearVelocity
-            -- Chỉ đặt ngang, giữ Y cho trọng lực tự xử lý
-            local y = cur.Y
-            root.AssemblyLinearVelocity = Vector3.new(target.X, y, target.Z)
-        end
-    end
-
-    -- Fly (dùng MoveDirection + camera lookY, không cần phím)
-    if C.Fly then
-        hum.PlatformStand = true
-        local md = hum.MoveDirection
-        local vel = Vector3.zero
-        if md.Magnitude > 0.05 then
-            local flat = Vector3.new(md.X, 0, md.Z).Unit * md.Magnitude
-            local lookY = Cam.CFrame.LookVector.Y
-            vel = flat * C.FlySpeed + Vector3.new(0, lookY * C.FlySpeed * 1.2, 0)
-        end
-        if UIS:IsKeyDown(Enum.KeyCode.Space) then
-            vel = vel + Vector3.new(0, C.FlySpeed, 0)
-        end
-        if UIS:IsKeyDown(Enum.KeyCode.LeftShift) then
-            vel = vel - Vector3.new(0, C.FlySpeed, 0)
-        end
-        root.AssemblyLinearVelocity = vel
-    elseif hum.PlatformStand then
-        hum.PlatformStand = false
-    end
-
-    -- God mode: ép máu về max
-    if C.GodMode then
-        if hum.MaxHealth < 100000 then hum.MaxHealth = 100000 end
-        hum.Health = hum.MaxHealth
-    end
-
-    -- Noclip: chỉ quét khi cần, throttle 0.1s
-    if C.Noclip and not char:GetAttribute("_lk_noclip") then
-        char:SetAttribute("_lk_noclip", true)
-        for _, p in ipairs(char:GetDescendants()) do
-            if p:IsA("BasePart") then p.CanCollide = false end
-        end
-        task.delay(0.1, function() char:SetAttribute("_lk_noclip", nil) end)
-    end
-
-    -- Anti-void
-    if C.AntiVoid and root.Position.Y < -400 then
-        root.CFrame = CFrame.new(0, 60, 0)
-        root.AssemblyLinearVelocity = Vector3.zero
+end))
+table.insert(getgenv().LK_AIM_CONNS, UIS.InputEnded:Connect(function(input)
+    if input.UserInputType == Enum.UserInputType.MouseButton2 then
+        holdingRightClick = false
     end
 end))
 
--- ================= LỚP 5: INFINITE JUMP =================
-table.insert(getgenv().LK7_CONNS, UIS.JumpRequest:Connect(function()
+table.insert(getgenv().LK_AIM_CONNS, RunService.RenderStepped:Connect(function()
+    local shouldAim = false
+    if C.AuraEnabled then shouldAim = true end
+    if C.AimEnabled then
+        if C.AimHoldKey then
+            if holdingRightClick then shouldAim = true end
+        else
+            shouldAim = true
+        end
+    end
+
+    if shouldAim then
+        local target = getClosestPlayer()
+        if target and target.Character then
+            local head = target.Character:FindFirstChild("Head")
+            local root = target.Character:FindFirstChild("HumanoidRootPart")
+            if head and root then
+                -- Prediction: bắn đón đầu theo vận tốc
+                local aimPos = head.Position + (root.AssemblyLinearVelocity * C.AimPrediction)
+                local targetCFrame = CFrame.new(Cam.CFrame.Position, aimPos)
+                Cam.CFrame = Cam.CFrame:Lerp(targetCFrame, C.AimSmooth)
+            end
+        end
+    end
+end))
+
+-- ================= SILENT AIM (MAGIC BULLET) =================
+local oldRaycast = WS.Raycast
+WS.Raycast = newcclosure(function(self, origin, direction, params)
+    if C.SilentAim and not isCaller() then
+        local target = getClosestPlayer()
+        if target and target.Character then
+            local head = target.Character:FindFirstChild("Head")
+            if head then
+                direction = (head.Position - origin).Unit * direction.Magnitude
+            end
+        end
+    end
+    return oldRaycast(self, origin, direction, params)
+end)
+
+-- ================= ESP =================
+local ESP_Drawings = getgenv().LK_AIM_ESP
+
+local function createESP(plr)
+    if plr == LP and not C.ESPMate then return end
+    if ESP_Drawings[plr] then return end
+
+    local data = {}
+
+    -- Billboard (Name + Distance + Health)
+    local bb = Instance.new("BillboardGui")
+    bb.Name = "LK_ESP_" .. plr.Name
+    bb.Size = UDim2.new(0, 140, 0, 50)
+    bb.StudsOffset = Vector3.new(0, 3.2, 0)
+    bb.AlwaysOnTop = true
+    bb.Enabled = false
+    local ok, parent = pcall(function() return CoreGui end)
+    bb.Parent = (ok and parent) or LP:WaitForChild("PlayerGui")
+
+    local nameLbl = Instance.new("TextLabel")
+    nameLbl.Size = UDim2.new(1, 0, 0, 18)
+    nameLbl.BackgroundTransparency = 1
+    nameLbl.Text = plr.Name
+    nameLbl.TextColor3 = Color3.fromRGB(255, 80, 80)
+    nameLbl.TextStrokeTransparency = 0
+    nameLbl.Font = Enum.Font.SourceSansBold
+    nameLbl.TextSize = 15
+    nameLbl.Parent = bb
+
+    local distLbl = Instance.new("TextLabel")
+    distLbl.Size = UDim2.new(1, 0, 0, 14)
+    distLbl.Position = UDim2.new(0, 0, 0, 17)
+    distLbl.BackgroundTransparency = 1
+    distLbl.Text = "0m"
+    distLbl.TextColor3 = Color3.fromRGB(255, 255, 0)
+    distLbl.TextStrokeTransparency = 0
+    distLbl.Font = Enum.Font.SourceSans
+    distLbl.TextSize = 12
+    distLbl.Parent = bb
+
+    local hpBg = Instance.new("Frame")
+    hpBg.Size = UDim2.new(1, -20, 0, 5)
+    hpBg.Position = UDim2.new(0, 10, 1, -6)
+    hpBg.BackgroundColor3 = Color3.fromRGB(30, 30, 30)
+    hpBg.BorderSizePixel = 1
+    hpBg.Parent = bb
+
+    local hpBar = Instance.new("Frame")
+    hpBar.Size = UDim2.new(1, 0, 1, 0)
+    hpBar.BackgroundColor3 = Color3.fromRGB(0, 255, 100)
+    hpBar.BorderSizePixel = 0
+    hpBar.Parent = hpBg
+
+    data.Billboard = bb
+    data.NameLbl = nameLbl
+    data.DistLbl = distLbl
+    data.HpBar = hpBar
+
+    -- Drawing Line + Box (nếu executor hỗ trợ)
+    pcall(function()
+        data.Line = Drawing.new("Line")
+        data.Line.Thickness = 1.5
+        data.Line.Color = Color3.fromRGB(255, 0, 0)
+        data.Line.Visible = false
+
+        data.Box = Drawing.new("Square")
+        data.Box.Thickness = 1.5
+        data.Box.Filled = false
+        data.Box.Color = Color3.fromRGB(0, 255, 255)
+        data.Box.Visible = false
+    end)
+
+    ESP_Drawings[plr] = data
+end
+
+local function removeESP(plr)
+    local d = ESP_Drawings[plr]
+    if d then
+        pcall(function() if d.Billboard then d.Billboard:Destroy() end end)
+        pcall(function() if d.Line then d.Line:Remove() end end)
+        pcall(function() if d.Box then d.Box:Remove() end end)
+        ESP_Drawings[plr] = nil
+    end
+end
+
+for _, plr in ipairs(Players:GetPlayers()) do createESP(plr) end
+table.insert(getgenv().LK_AIM_CONNS, Players.PlayerAdded:Connect(function(p)
+    task.wait(0.3)
+    createESP(p)
+end))
+table.insert(getgenv().LK_AIM_CONNS, Players.PlayerRemoving:Connect(removeESP))
+
+-- Update ESP mỗi frame
+table.insert(getgenv().LK_AIM_CONNS, RunService.RenderStepped:Connect(function()
+    local camPos = Cam.CFrame.Position
+    local vp = Cam.ViewportSize
+    local localChar = LP.Character
+
+    for plr, data in pairs(ESP_Drawings) do
+        if plr.Parent then
+            local char = plr.Character
+            local hum = char and char:FindFirstChildOfClass("Humanoid")
+            local head = char and char:FindFirstChild("Head")
+            local root = char and char:FindFirstChild("HumanoidRootPart")
+            local alive = hum and hum.Health > 0
+            local isMate = (plr.Team == LP.Team) and plr ~= LP
+
+            local show = C.ESPEnabled and alive and head and root and plr ~= LP
+            if show and isMate and not C.ESPMate then show = false end
+
+            -- Billboard
+            if data.Billboard then
+                data.Billboard.Enabled = show
+                if show then
+                    data.Billboard.Adornee = head
+                    if data.NameLbl then data.NameLbl.Visible = C.ESPName end
+                    if data.DistLbl then
+                        data.DistLbl.Visible = C.ESPDistance
+                        local d = (camPos - head.Position).Magnitude
+                        data.DistLbl.Text = string.format("%dm", math.floor(d))
+                    end
+                    if data.HpBar then
+                        data.HpBar.Visible = C.ESPHealth
+                        local pct = math.clamp(hum.Health / hum.MaxHealth, 0, 1)
+                        data.HpBar.Size = UDim2.new(pct, 0, 1, 0)
+                    end
+                end
+            end
+
+            -- Drawing Line + Box
+            if data.Line and data.Box then
+                if show and (C.ESPLines or C.ESPBox) then
+                    local headV, onScreen = Cam:WorldToViewportPoint(head.Position)
+                    local rootV = Cam:WorldToViewportPoint(root.Position)
+                    if onScreen then
+                        if C.ESPLines then
+                            data.Line.From = Vector2.new(vp.X / 2, vp.Y)
+                            data.Line.To = Vector2.new(headV.X, headV.Y)
+                            data.Line.Visible = true
+                        else
+                            data.Line.Visible = false
+                        end
+                        if C.ESPBox then
+                            local h = math.abs(headV.Y - rootV.Y) * 2.4
+                            local w = h * 0.65
+                            data.Box.Size = Vector2.new(w, h)
+                            data.Box.Position = Vector2.new(headV.X - w / 2, headV.Y - h / 4)
+                            data.Box.Visible = true
+                        else
+                            data.Box.Visible = false
+                        end
+                    else
+                        data.Line.Visible = false
+                        data.Box.Visible = false
+                    end
+                else
+                    data.Line.Visible = false
+                    data.Box.Visible = false
+                end
+            end
+        end
+    end
+end))
+
+-- ================= INFINITE JUMP =================
+table.insert(getgenv().LK_AIM_CONNS, UIS.JumpRequest:Connect(function()
     if C.InfJump then
         local _, hum = getChar()
         if hum then
@@ -306,227 +385,205 @@ table.insert(getgenv().LK7_CONNS, UIS.JumpRequest:Connect(function()
     end
 end))
 
--- ================= LỚP 6: ANTI-FLING (CHỐNG BỊ NÉM) =================
--- Một số game dùng fling để giết player (BodyVelocity khổng lồ, hoặc
--- chạm vào object lạ). Ta kiểm tra vận tốc bất thường và reset về 0.
-local lastVel = Vector3.zero
-table.insert(getgenv().LK7_CONNS, RunService.Heartbeat:Connect(function()
-    if not C.AntiFling then return end
-    local _, _, root = getChar()
-    if not root then return end
-    local v = root.AssemblyLinearVelocity
-    if v.Magnitude > 5000 then
-        root.AssemblyLinearVelocity = Vector3.zero
-        root.AssemblyAngularVelocity = Vector3.zero
-        if C.Debug then warn("[LK7] Anti-fling reset velocity") end
+-- ================= SPEED WATCHDOG =================
+table.insert(getgenv().LK_AIM_CONNS, RunService.Heartbeat:Connect(function()
+    if C.SpeedEnabled then
+        local _, hum = getChar()
+        if hum then hum.WalkSpeed = C.SpeedValue end
     end
 end))
 
--- ================= LỚP 7: ANTI-REMOTE-SPY =================
--- AC đôi khi dùng RemoteSpy để phát hiện script. Ta vô hiệu hóa một số
--- hàm mà spy thường dùng để hook vào __namecall (FireServer, InvokeServer).
--- Không can thiệp quá sâu, chỉ đảm bảo FireServer của chúng ta đi qua
--- bình thường mà không bị log.
-if C.AntiRemoteSpy and not getgenv().LK7_ARS then
-    getgenv().LK7_ARS = true
-    pcall(function()
-        local mt = RAW.getrawmetatable(game)
-        local orig = mt.__namecall
-        -- Chỉ thêm một wrapper mỏng để AC không đọc được args gốc
-        -- (không cần thay đổi hành vi)
-    end)
-end
-
--- ================= RESPONSE KHI RESPAWN =================
-table.insert(getgenv().LK7_CONNS, LP.CharacterAdded:Connect(function(char)
+table.insert(getgenv().LK_AIM_CONNS, LP.CharacterAdded:Connect(function(char)
     task.wait(0.3)
     local hum = char:FindFirstChildOfClass("Humanoid")
-    local root = char:FindFirstChild("HumanoidRootPart")
-    if hum and C.SpoofWalk then hum.WalkSpeed = C.SpoofVal end
-    if root then pcall(function() root:SetNetworkOwner(LP) end) end
+    if hum and C.SpeedEnabled then hum.WalkSpeed = C.SpeedValue end
 end))
 
--- ================= GUI =================
-local ScreenGui = Instance.new("ScreenGui")
-ScreenGui.Name = "LK7_GUI"
-ScreenGui.ResetOnSpawn = false
-local okP, parentGui = pcall(function() return CoreGui end)
-if not okP or not parentGui then parentGui = LP:WaitForChild("PlayerGui") end
-ScreenGui.Parent = parentGui
+-- ================= RAYFIELD UI =================
+local Window = Rayfield:CreateWindow({
+    Name = "LKIMLAMDEV AIM HUB",
+    LoadingTitle = "Đang tải Aim Hub...",
+    LoadingSubtitle = "by Lê Kim Lâm",
+    Theme = "Default",
+    ToggleUIKeybind = "K",
+    ConfigurationSaving = {
+        Enabled = true,
+        FileName = "LK_AIM_Config"
+    },
+    KeySystem = false
+})
 
-local Main = Instance.new("Frame")
-Main.Size = UDim2.new(0, 260, 0, 440)
-Main.Position = UDim2.new(0.5, -130, 0.5, -220)
-Main.BackgroundColor3 = Color3.fromRGB(12, 12, 18)
-Main.BorderSizePixel = 2
-Main.BorderColor3 = Color3.fromRGB(255, 60, 0)
-Main.Parent = ScreenGui
+local AimTab = Window:CreateTab("Aimbot", 4483362458)
+local EspTab = Window:CreateTab("ESP", 4483362458)
+local MoveTab = Window:CreateTab("Movement", 4483362458)
 
-local Top = Instance.new("TextButton")
-Top.Size = UDim2.new(1, 0, 0, 38)
-Top.BackgroundColor3 = Color3.fromRGB(30, 12, 12)
-Top.Text = "  IRONHEART V7 | LKIMLAMDEV"
-Top.TextColor3 = Color3.fromRGB(255, 120, 50)
-Top.Font = Enum.Font.SourceSansBold
-Top.TextSize = 13
-Top.TextXAlignment = Enum.TextXAlignment.Left
-Top.AutoButtonColor = false
-Top.Parent = Main
+-- ================= TAB AIMBOT =================
+local AimSec = AimTab:CreateSection("Aimbot (Ghim Camera vào đầu)")
 
-local MinBtn = Instance.new("TextButton")
-MinBtn.Size = UDim2.new(0, 30, 0, 30)
-MinBtn.Position = UDim2.new(1, -34, 0, 4)
-MinBtn.BackgroundColor3 = Color3.fromRGB(200, 50, 50)
-MinBtn.Text = "-"
-MinBtn.TextColor3 = Color3.fromRGB(255, 255, 255)
-MinBtn.TextSize = 18
-MinBtn.Font = Enum.Font.SourceSansBold
-MinBtn.AutoButtonColor = false
-MinBtn.Parent = Top
+AimTab:CreateToggle({
+    Name = "Bật Aimbot",
+    CurrentValue = false,
+    Flag = "AimEnabled",
+    Callback = function(v) C.AimEnabled = v end
+})
 
-local Content = Instance.new("ScrollingFrame")
-Content.Size = UDim2.new(1, 0, 1, -38)
-Content.Position = UDim2.new(0, 0, 0, 38)
-Content.BackgroundTransparency = 1
-Content.BorderSizePixel = 0
-Content.ScrollBarThickness = 2
-Content.CanvasSize = UDim2.new(0, 0, 0, 0)
-Content.AutomaticCanvasSize = Enum.AutomaticSize.Y
-Content.Parent = Main
+AimTab:CreateToggle({
+    Name = "Chỉ Aim khi giữ chuột phải",
+    CurrentValue = false,
+    Flag = "AimHoldKey",
+    Callback = function(v) C.AimHoldKey = v end
+})
 
-local Layout = Instance.new("UIListLayout")
-Layout.Padding = UDim.new(0, 6)
-Layout.Parent = Content
-local Pad = Instance.new("UIPadding")
-Pad.PaddingTop = UDim.new(0, 8)
-Pad.PaddingLeft = UDim.new(0, 8)
-Pad.PaddingRight = UDim.new(0, 8)
-Pad.Parent = Content
+AimTab:CreateSlider({
+    Name = "Độ mượt (Smooth)",
+    Range = {0.05, 1},
+    Increment = 0.05,
+    Suffix = "",
+    CurrentValue = 0.25,
+    Flag = "AimSmooth",
+    Callback = function(v) C.AimSmooth = v end
+})
 
-local isMin = false
-MinBtn.MouseButton1Click:Connect(function()
-    isMin = not isMin
-    Main.Size = isMin and UDim2.new(0, 260, 0, 38) or UDim2.new(0, 260, 0, 440)
-    Content.Visible = not isMin
-    MinBtn.Text = isMin and "+" or "-"
-end)
+AimTab:CreateSlider({
+    Name = "FOV (Bán kính ngắm)",
+    Range = {50, 600},
+    Increment = 10,
+    Suffix = "px",
+    CurrentValue = 200,
+    Flag = "AimFOV",
+    Callback = function(v) C.AimFOV = v end
+})
 
--- Kéo thả
-local dragging, dragInput, dragStart, startPos
-Top.InputBegan:Connect(function(input)
-    if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
-        dragging = true; dragStart = input.Position; startPos = Main.Position
-        input.Changed:Connect(function()
-            if input.UserInputState == Enum.UserInputState.End then dragging = false end
-        end)
-    end
-end)
-Top.InputChanged:Connect(function(input)
-    if input.UserInputType == Enum.UserInputType.MouseMovement or input.UserInputType == Enum.UserInputType.Touch then
-        dragInput = input
-    end
-end)
-UIS.InputChanged:Connect(function(input)
-    if input == dragInput and dragging then
-        local delta = input.Position - dragStart
-        Main.Position = UDim2.new(startPos.X.Scale, startPos.X.Offset + delta.X, startPos.Y.Scale, startPos.Y.Offset + delta.Y)
-    end
-end)
+AimTab:CreateSlider({
+    Name = "Prediction (Bắn đón đầu)",
+    Range = {0, 0.5},
+    Increment = 0.02,
+    Suffix = "s",
+    CurrentValue = 0.12,
+    Flag = "AimPrediction",
+    Callback = function(v) C.AimPrediction = v end
+})
 
-local function makeHeader(text)
-    local l = Instance.new("TextLabel")
-    l.Size = UDim2.new(1, 0, 0, 22)
-    l.BackgroundColor3 = Color3.fromRGB(35, 15, 10)
-    l.Text = "  " .. text
-    l.TextColor3 = Color3.fromRGB(255, 150, 80)
-    l.Font = Enum.Font.SourceSansBold
-    l.TextSize = 12
-    l.TextXAlignment = Enum.TextXAlignment.Left
-    l.Parent = Content
-    return l
-end
+AimTab:CreateToggle({
+    Name = "Bỏ qua đồng đội",
+    CurrentValue = true,
+    Flag = "AimTeamCheck",
+    Callback = function(v) C.AimTeamCheck = v end
+})
 
-local function makeToggle(label, key)
-    local b = Instance.new("TextButton")
-    b.Size = UDim2.new(1, 0, 0, 30)
-    b.BackgroundColor3 = C[key] and Color3.fromRGB(200, 60, 0) or Color3.fromRGB(40, 40, 50)
-    b.Text = "  " .. label .. ": " .. (C[key] and "ON" or "OFF")
-    b.TextColor3 = Color3.fromRGB(255, 255, 255)
-    b.TextSize = 12
-    b.TextXAlignment = Enum.TextXAlignment.Left
-    b.Font = Enum.Font.SourceSans
-    b.AutoButtonColor = false
-    b.Parent = Content
-    b.MouseButton1Click:Connect(function()
-        C[key] = not C[key]
-        b.BackgroundColor3 = C[key] and Color3.fromRGB(200, 60, 0) or Color3.fromRGB(40, 40, 50)
-        b.Text = "  " .. label .. ": " .. (C[key] and "ON" or "OFF")
-    end)
-    return b
-end
+AimTab:CreateToggle({
+    Name = "Chỉ aim khi không bị vật cản",
+    CurrentValue = false,
+    Flag = "AimWallCheck",
+    Callback = function(v) C.AimWallCheck = v end
+})
 
-makeHeader("ANTI-CHEAT BYPASS")
-makeToggle("Bypass WalkSpeed (Ẩn tốc độ)", "SpoofWalk")
-makeToggle("Velocity Move (Không bị check)", "Move")
-makeToggle("Infinite Jump", "InfJump")
-makeToggle("Noclip", "Noclip")
-makeToggle("Fly (Space/Shift)", "Fly")
-makeToggle("GodMode", "GodMode")
-makeToggle("Anti-Kick", "AntiKick")
-makeToggle("Anti-BreakJoints", "AntiBreak")
-makeToggle("Anti-Rubberband", "AntiRubber")
-makeToggle("Anti-Fling", "AntiFling")
-makeToggle("Anti-Void", "AntiVoid")
-makeToggle("Anti-Hook-Detect", "AntiHookDetect")
-makeToggle("Anti-RemoteSpy", "AntiRemoteSpy")
+local AuraSec = AimTab:CreateSection("Aim Aura (Tự khóa liên tục)")
 
-local function makeInput(label, key, min, max)
-    local lbl = Instance.new("TextLabel")
-    lbl.Size = UDim2.new(1, 0, 0, 16)
-    lbl.BackgroundTransparency = 1
-    lbl.Text = "  " .. label .. ": " .. tostring(C[key])
-    lbl.TextColor3 = Color3.fromRGB(180, 200, 255)
-    lbl.TextSize = 11
-    lbl.TextXAlignment = Enum.TextXAlignment.Left
-    lbl.Font = Enum.Font.SourceSans
-    lbl.Parent = Content
+AimTab:CreateToggle({
+    Name = "Bật Aim Aura",
+    CurrentValue = false,
+    Flag = "AuraEnabled",
+    Callback = function(v) C.AuraEnabled = v end
+})
 
-    local box = Instance.new("TextBox")
-    box.Size = UDim2.new(1, 0, 0, 26)
-    box.BackgroundColor3 = Color3.fromRGB(30, 30, 40)
-    box.TextColor3 = Color3.fromRGB(255, 255, 255)
-    box.Text = tostring(C[key])
-    box.PlaceholderText = min .. " - " .. max
-    box.Parent = Content
-    box.FocusLost:Connect(function()
-        local n = tonumber(box.Text)
-        if n and n >= min and n <= max then
-            C[key] = n
-            lbl.Text = "  " .. label .. ": " .. tostring(C[key])
-        else
-            box.Text = tostring(C[key])
-        end
-    end)
-end
+local SilentSec = AimTab:CreateSection("Silent Aim (Đạn bay vòng vào đầu)")
 
-makeHeader("MOVEMENT")
-makeInput("Move Speed (Velocity)", "MoveSpeed", 10, 500)
-makeInput("Spoof WalkSpeed Value", "SpoofVal", 16, 16)
-makeInput("Fly Speed", "FlySpeed", 10, 300)
+AimTab:CreateToggle({
+    Name = "Bật Silent Aim",
+    CurrentValue = false,
+    Flag = "SilentAim",
+    Callback = function(v) C.SilentAim = v end
+})
 
--- Phím tắt
-table.insert(getgenv().LK7_CONNS, UIS.InputBegan:Connect(function(input, gp)
-    if gp then return end
-    if input.KeyCode == Enum.KeyCode.RightShift then
-        C.Move = not C.Move
-        C.SpoofWalk = not C.SpoofWalk
-    elseif input.KeyCode == Enum.KeyCode.F then
-        C.Fly = not C.Fly
-    elseif input.KeyCode == Enum.KeyCode.N then
-        C.Noclip = not C.Noclip
-    elseif input.KeyCode == Enum.KeyCode.G then
-        C.GodMode = not C.GodMode
-    end
-end))
+-- ================= TAB ESP =================
+local EspSec = EspTab:CreateSection("ESP Tổng")
 
-notify("IRONHEART V7", "Đã load! RightShift = Move+Spoof, F = Fly, N = Noclip, G = God", 6)
+EspTab:CreateToggle({
+    Name = "Bật ESP",
+    CurrentValue = false,
+    Flag = "ESPEnabled",
+    Callback = function(v) C.ESPEnabled = v end
+})
+
+local EspDetSec = EspTab:CreateSection("Thành phần hiển thị")
+
+EspTab:CreateToggle({
+    Name = "Line (Đường kẻ chỉ địch)",
+    CurrentValue = true,
+    Flag = "ESPLines",
+    Callback = function(v) C.ESPLines = v end
+})
+
+EspTab:CreateToggle({
+    Name = "Box (Khung bao)",
+    CurrentValue = true,
+    Flag = "ESPBox",
+    Callback = function(v) C.ESPBox = v end
+})
+
+EspTab:CreateToggle({
+    Name = "Tên người chơi",
+    CurrentValue = true,
+    Flag = "ESPName",
+    Callback = function(v) C.ESPName = v end
+})
+
+EspTab:CreateToggle({
+    Name = "Khoảng cách",
+    CurrentValue = true,
+    Flag = "ESPDistance",
+    Callback = function(v) C.ESPDistance = v end
+})
+
+EspTab:CreateToggle({
+    Name = "Thanh máu",
+    CurrentValue = true,
+    Flag = "ESPHealth",
+    Callback = function(v) C.ESPHealth = v end
+})
+
+EspTab:CreateToggle({
+    Name = "Hiện cả đồng đội",
+    CurrentValue = false,
+    Flag = "ESPMate",
+    Callback = function(v) C.ESPMate = v end
+})
+
+-- ================= TAB MOVEMENT =================
+local MoveSec = MoveTab:CreateSection("Speed Hack (Bypass WalkSpeed)")
+
+MoveTab:CreateToggle({
+    Name = "Bật Speed Hack",
+    CurrentValue = false,
+    Flag = "SpeedEnabled",
+    Callback = function(v) C.SpeedEnabled = v end
+})
+
+MoveTab:CreateSlider({
+    Name = "Tốc độ (WalkSpeed thật)",
+    Range = {16, 1000},
+    Increment = 5,
+    Suffix = "studs/s",
+    CurrentValue = 100,
+    Flag = "SpeedValue",
+    Callback = function(v) C.SpeedValue = v end
+})
+
+local JumpSec = MoveTab:CreateSection("Infinite Jump")
+
+MoveTab:CreateToggle({
+    Name = "Bật Infinite Jump",
+    CurrentValue = false,
+    Flag = "InfJump",
+    Callback = function(v) C.InfJump = v end
+})
+
+-- ================= LOAD CONFIG + THÔNG BÁO =================
+Rayfield:LoadConfiguration()
+
+Rayfield:Notify({
+    Title = "LKIMLAMDEV AIM HUB",
+    Content = "Đã load! Phím K để ẩn/hiện menu.",
+    Duration = 5
+})
