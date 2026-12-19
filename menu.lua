@@ -122,19 +122,28 @@ local defaults = {
     AutoFarm = false, FarmMode = "Level", SelectWeapon = "Melee",
     AutoQuest = true, BringMob = true, FastAttack = true, AttackDelay = 0.08,
     FarmHeight = 18,
-    AutoChest = false, ChestRadius = 800, ChestDelay = 0.35,
+    AutoChest = false, AutoChestHop = false, ChestRadius = 800, ChestDelay = 0.35,
     -- Boss / Sea / Mat
     AutoBoss = false, SelectedBoss = "Nearest", AutoBossHop = false,
     AutoSeaBeast = false, AutoMaterial = false, SelectedMaterial = "Leather",
-    AutoMastery = false,
+    AutoMastery = false, MasteryKillHP = 25, MasteryWeapon = "Blox Fruit",
+    -- Sea Events / Quests
+    AutoSailBoat = false, AutoSeaEvents = false, AutoMirage = false,
+    AutoKitsune = false, AutoLeviathan = false,
+    AutoCakePrince = false, AutoRipIndra = false, AutoEliteHunter = false,
+    AutoSaber = false, AutoFarmKen = false,
     -- Auto Buy
     AutoBuy = false, AutoBuyBuso = false, AutoBuyKen = false,
     AutoBuyGeppo = false, AutoBuySoru = false, AutoRandomFruit = false,
-    -- Combat
+    AutoLegendarySword = false, AutoHakiColor = false,
+    AutoBuyFruitStock = false, TargetFruit = "Dough-Dough",
+    AutoRandomBone = false, SelectedStyle = "Godhuman",
+    -- Combat & PvP
     Aimbot = false, AimbotFOV = 200, AimbotSmooth = 0.15, SilentAim = false,
     AutoHaki = true, AutoKen = false, ObservationDodge = false,
     AutoSkill = false, AutoSkillDelay = 0.2,
     AutoKillAura = false, KillAuraRadius = 25,
+    AutoBounty = false, BountyRange = 3000,
     -- Player
     WalkSpeed = 16, JumpPower = 50, InfJump = false, SpeedEnabled = false,
     Noclip = false, SpeedBypass = true, FakeSpeed = 16, WalkOnWater = false,
@@ -151,6 +160,7 @@ local defaults = {
     -- Race / Awaken / Raid
     AutoRace = false, AutoAwaken = false,
     AutoRaid = false, AutoTrial = false, AutoRaidKill = true,
+    SelectedChip = "Flame", AutoBuyChip = false, AutoNextRaidIsland = true,
     -- Misc
     SuperLagFix = false, Fullbright = false, AntiCheatSoft = true,
     AntiAFK = true, AntiKick = true, AntiBreak = true,
@@ -877,6 +887,16 @@ local function stepAutoBuy()
     if BF.AutoBuySoru then pcall(function() CommF:InvokeServer("BuyHaki", "Soru") end) end
     if BF.AutoBuyKen then pcall(function() CommF:InvokeServer("KenTalk", "Buy") end) end
     if BF.AutoRandomFruit then pcall(function() CommF:InvokeServer("Cousin", "Buy") end) end
+    if BF.AutoRandomBone then pcall(function() CommF:InvokeServer("Bones", "Buy", 1, 1) end) end
+    if BF.AutoLegendarySword then
+        for i = 1, 3 do pcall(function() CommF:InvokeServer("LegendarySwordDealer", tostring(i)) end) end
+    end
+    if BF.AutoHakiColor then
+        for i = 1, 3 do pcall(function() CommF:InvokeServer("ColorsDealer", tostring(i)) end) end
+    end
+    if BF.AutoBuyFruitStock and BF.TargetFruit then
+        pcall(function() CommF:InvokeServer("PurchaseRawFruit", BF.TargetFruit, false) end)
+    end
 end
 
 -- =====================================================================
@@ -1065,6 +1085,14 @@ local function stepFarmMastery()
         end
     end
     if best and best:FindFirstChild("HumanoidRootPart") then
+        local hum = best:FindFirstChildOfClass("Humanoid")
+        local hpPct = hum and ((hum.Health / math.max(hum.MaxHealth, 1)) * 100) or 100
+        if hpPct <= (BF.MasteryKillHP or 25) then
+            local prev = BF.SelectWeapon
+            BF.SelectWeapon = BF.MasteryWeapon or "Blox Fruit"
+            equipWeapon()
+            BF.SelectWeapon = prev
+        end
         moveToTarget(hrp, hoverAboveCF(best.HumanoidRootPart))
         bringMobs(best.HumanoidRootPart.CFrame, best.Name)
         fastAttack()
@@ -1076,7 +1104,12 @@ end
 -- AUTO RAID / TRIAL / RACE / AWAKEN
 -- =====================================================================
 local lastRaidStart = 0
+local lastChipBuy = 0
 local function stepAutoRaid()
+    if BF.AutoBuyChip and tick() - lastChipBuy > 5 then
+        lastChipBuy = tick()
+        pcall(function() CommF:InvokeServer("RaidsNpc", "Select", BF.SelectedChip or "Flame") end)
+    end
     if tick() - lastRaidStart > 4 then
         lastRaidStart = tick()
         pcall(function() CommF:InvokeServer("RaidsNpc", "Start") end)
@@ -1085,14 +1118,234 @@ local function stepAutoRaid()
     local hrp = getHRP()
     local enemies = workspace:FindFirstChild("Enemies")
     if not hrp or not enemies then return end
+
+    local foundEnemy = false
     for _, mob in ipairs(enemies:GetChildren()) do
         local hum = mob:FindFirstChildOfClass("Humanoid")
         local mhrp = mob:FindFirstChild("HumanoidRootPart")
         if hum and hum.Health > 0 and mhrp then
+            foundEnemy = true
             moveToTarget(hrp, hoverAboveCF(mhrp))
             equipWeapon()
             fastAttack()
             autoSkill()
+            break
+        end
+    end
+
+    if not foundEnemy and BF.AutoNextRaidIsland then
+        local wo = workspace:FindFirstChild("_WorldOrigin")
+        local locs = wo and wo:FindFirstChild("Locations")
+        if locs then
+            for i = 5, 1, -1 do
+                local isl = locs:FindFirstChild("Island " .. i)
+                if isl then
+                    moveToTarget(hrp, isl.CFrame * CFrame.new(0, 60, 0))
+                    break
+                end
+            end
+        end
+    end
+end
+
+-- =====================================================================
+-- SEA EVENTS / MIRAGE / KITSUNE / LEVIATHAN / QUESTS / PVP / KEN
+-- =====================================================================
+local lastBoatBuy = 0
+local function stepSeaEvents()
+    local hrp = getHRP()
+    if not hrp then return end
+    if BF.AutoSailBoat then
+        local boats = workspace:FindFirstChild("Boats")
+        local myBoat
+        if boats then
+            for _, b in ipairs(boats:GetChildren()) do
+                local owner = b:FindFirstChild("Owner")
+                if owner and tostring(owner.Value) == player.Name then
+                    myBoat = b; break
+                end
+            end
+        end
+        if not myBoat and tick() - lastBoatBuy > 6 then
+            lastBoatBuy = tick()
+            pcall(function() CommF:InvokeServer("BuyBoat", "GrandBrigade") end)
+        elseif myBoat and myBoat:FindFirstChild("VehicleSeat") then
+            local seat = myBoat.VehicleSeat
+            local hum = getHum()
+            if hum and hum.SeatPart ~= seat then
+                moveToTarget(hrp, seat.CFrame * CFrame.new(0, 3, 0))
+            else
+                seat.CFrame = seat.CFrame * CFrame.new(0, 0, -4)
+            end
+        end
+    end
+    if BF.AutoSeaEvents then
+        local enemies = workspace:FindFirstChild("Enemies")
+        if enemies then
+            for _, mob in ipairs(enemies:GetChildren()) do
+                local n = mob.Name
+                if n:find("Terror") or n:find("Shark") or n:find("Piranha") or n:find("FishCrew") or n:find("Ghost") then
+                    local hum = mob:FindFirstChildOfClass("Humanoid")
+                    local mhrp = mob:FindFirstChild("HumanoidRootPart")
+                    if hum and hum.Health > 0 and mhrp then
+                        equipWeapon(); enableHaki()
+                        moveToTarget(hrp, hoverAboveCF(mhrp, 8))
+                        fastAttack(); autoSkill()
+                        return
+                    end
+                end
+            end
+        end
+    end
+    if BF.AutoMirage then
+        local map = workspace:FindFirstChild("Map")
+        local mirage = map and map:FindFirstChild("Mirage Island")
+        if mirage then
+            local gear = mirage:FindFirstChild("BlueGear", true) or workspace:FindFirstChild("BlueGear", true)
+            if gear and gear:IsA("BasePart") then
+                moveToTarget(hrp, gear.CFrame)
+            else
+                local cam = workspace.CurrentCamera
+                if cam then
+                    cam.CFrame = CFrame.new(cam.CFrame.Position, cam.CFrame.Position + Lighting:GetMoonDirection())
+                end
+                if CommE then pcall(function() CommE:FireServer("ActivateAbility") end) end
+            end
+        end
+    end
+    if BF.AutoKitsune then
+        local map = workspace:FindFirstChild("Map")
+        local kit = map and map:FindFirstChild("KitsuneIsland")
+        if kit and kit.PrimaryPart then
+            moveToTarget(hrp, kit.PrimaryPart.CFrame * CFrame.new(0, 30, 0))
+        end
+    end
+    if BF.AutoLeviathan then
+        local sb = workspace:FindFirstChild("SeaBeasts")
+        local lev = sb and sb:FindFirstChild("Leviathan", true)
+        if lev and lev:FindFirstChild("HumanoidRootPart") then
+            equipWeapon(); enableHaki()
+            moveToTarget(hrp, hoverAboveCF(lev.HumanoidRootPart, 15))
+            fastAttack(); autoSkill()
+        end
+    end
+end
+
+local function stepSpecialQuests()
+    local hrp = getHRP()
+    local enemies = workspace:FindFirstChild("Enemies")
+    if not hrp or not enemies then return end
+
+    if BF.AutoCakePrince then
+        pcall(function() CommF:InvokeServer("CakePrinceSpawner") end)
+        for _, mob in ipairs(enemies:GetChildren()) do
+            if mob.Name == "Cake Prince" or mob.Name == "Dough King" then
+                local hum = mob:FindFirstChildOfClass("Humanoid")
+                local mhrp = mob:FindFirstChild("HumanoidRootPart")
+                if hum and hum.Health > 0 and mhrp then
+                    equipWeapon(); enableHaki()
+                    moveToTarget(hrp, hoverAboveCF(mhrp))
+                    fastAttack(); autoSkill()
+                    return
+                end
+            end
+        end
+        for _, mob in ipairs(enemies:GetChildren()) do
+            if mob.Name == "Cookie Crafter" or mob.Name == "Cake Guard" or mob.Name == "Baking Staff" or mob.Name == "Head Baker" then
+                local hum = mob:FindFirstChildOfClass("Humanoid")
+                local mhrp = mob:FindFirstChild("HumanoidRootPart")
+                if hum and hum.Health > 0 and mhrp then
+                    equipWeapon(); enableHaki()
+                    moveToTarget(hrp, hoverAboveCF(mhrp))
+                    bringMobs(mhrp.CFrame, mob.Name)
+                    fastAttack(); autoSkill()
+                    return
+                end
+            end
+        end
+    end
+
+    if BF.AutoRipIndra then
+        for _, mob in ipairs(enemies:GetChildren()) do
+            if mob.Name == "rip_indra True Form" or mob.Name == "rip_indra" then
+                local hum = mob:FindFirstChildOfClass("Humanoid")
+                local mhrp = mob:FindFirstChild("HumanoidRootPart")
+                if hum and hum.Health > 0 and mhrp then
+                    equipWeapon(); enableHaki()
+                    moveToTarget(hrp, hoverAboveCF(mhrp))
+                    fastAttack(); autoSkill()
+                    return
+                end
+            end
+        end
+    end
+
+    if BF.AutoEliteHunter then
+        pcall(function() CommF:InvokeServer("EliteHunter") end)
+        for _, mob in ipairs(enemies:GetChildren()) do
+            if mob.Name == "Deandre" or mob.Name == "Diablo" or mob.Name == "Urban" then
+                local hum = mob:FindFirstChildOfClass("Humanoid")
+                local mhrp = mob:FindFirstChild("HumanoidRootPart")
+                if hum and hum.Health > 0 and mhrp then
+                    equipWeapon(); enableHaki()
+                    moveToTarget(hrp, hoverAboveCF(mhrp))
+                    fastAttack(); autoSkill()
+                    return
+                end
+            end
+        end
+    end
+
+    if BF.AutoSaber then
+        pcall(function() CommF:InvokeServer("ProQuestProgress", "GetPlate") end)
+        for _, mob in ipairs(enemies:GetChildren()) do
+            if mob.Name == "Saber Expert" then
+                local hum = mob:FindFirstChildOfClass("Humanoid")
+                local mhrp = mob:FindFirstChild("HumanoidRootPart")
+                if hum and hum.Health > 0 and mhrp then
+                    equipWeapon(); enableHaki()
+                    moveToTarget(hrp, hoverAboveCF(mhrp))
+                    fastAttack(); autoSkill()
+                    return
+                end
+            end
+        end
+    end
+end
+
+local function stepAutoBounty()
+    if not BF.AutoBounty then return end
+    local hrp = getHRP()
+    if not hrp then return end
+    local bestPlr, bestD = nil, BF.BountyRange or 3000
+    for _, plr in ipairs(Players:GetPlayers()) do
+        if plr ~= player and plr.Character then
+            local phum = plr.Character:FindFirstChildOfClass("Humanoid")
+            local phrp = plr.Character:FindFirstChild("HumanoidRootPart")
+            if phum and phum.Health > 0 and phrp then
+                local d = (hrp.Position - phrp.Position).Magnitude
+                if d < bestD then bestD = d; bestPlr = phrp end
+            end
+        end
+    end
+    if bestPlr then
+        equipWeapon(); enableHaki(); enableKen()
+        moveToTarget(hrp, hoverAboveCF(bestPlr))
+        fastAttack(); autoSkill()
+    end
+end
+
+local function stepAutoFarmKen()
+    if not BF.AutoFarmKen then return end
+    if CommE then pcall(function() CommE:FireServer("Ken", true) end) end
+    local hrp = getHRP()
+    local enemies = workspace:FindFirstChild("Enemies")
+    if not hrp or not enemies then return end
+    for _, mob in ipairs(enemies:GetChildren()) do
+        local hum = mob:FindFirstChildOfClass("Humanoid")
+        local mhrp = mob:FindFirstChild("HumanoidRootPart")
+        if hum and hum.Health > 0 and mhrp then
+            moveToTarget(hrp, mhrp.CFrame * CFrame.new(0, 0, 5))
             break
         end
     end
@@ -1515,6 +1768,7 @@ local PlayerTab = Window:CreateTab("Player", 4483362458)
 local TPTab     = Window:CreateTab("Teleport", 4483362458)
 local ESPTab    = Window:CreateTab("ESP", 4483362458)
 local RaidTab   = Window:CreateTab("Raid / Trial", 4483362458)
+local SeaTab    = Window:CreateTab("Sea & Quests", 4483362458)
 local FruitTab  = Window:CreateTab("Fruit / Server", 4483362458)
 local MiscTab   = Window:CreateTab("Misc", 4483362458)
 
@@ -1529,12 +1783,18 @@ FarmTab:CreateToggle({Name="Fast Attack", CurrentValue=BF.FastAttack, Flag="FA",
     Callback=function(v) BF.FastAttack=v end})
 FarmTab:CreateToggle({Name="Auto Chest", CurrentValue=BF.AutoChest, Flag="AC",
     Callback=function(v) BF.AutoChest=v end})
+FarmTab:CreateToggle({Name="Auto Chest Hop", CurrentValue=BF.AutoChestHop, Flag="ACHop",
+    Callback=function(v) BF.AutoChestHop=v end})
 FarmTab:CreateSlider({Name="Chest Radius", Range={100,2500}, Increment=50, CurrentValue=BF.ChestRadius, Flag="CR",
     Callback=function(v) BF.ChestRadius=v end})
 FarmTab:CreateSlider({Name="Chest Delay", Range={0.1,2}, Increment=0.05, CurrentValue=BF.ChestDelay, Flag="CD",
     Callback=function(v) BF.ChestDelay=v end})
 FarmTab:CreateToggle({Name="Auto Mastery", CurrentValue=BF.AutoMastery, Flag="AMastery",
     Callback=function(v) BF.AutoMastery=v end})
+FarmTab:CreateSlider({Name="Mastery Kill HP %", Range={10,60}, Increment=5, CurrentValue=BF.MasteryKillHP, Flag="MKHP",
+    Callback=function(v) BF.MasteryKillHP=v end})
+FarmTab:CreateDropdown({Name="Mastery Finish Weapon", Options={"Blox Fruit","Gun","Sword"},
+    CurrentOption={BF.MasteryWeapon}, Flag="MWep", Callback=function(v) BF.MasteryWeapon=unwrapDropdown(v) end})
 FarmTab:CreateDropdown({Name="Weapon", Options={"Melee","Sword","Blox Fruit","Gun"},
     CurrentOption={BF.SelectWeapon}, Flag="Wep", Callback=function(v) BF.SelectWeapon=unwrapDropdown(v) end})
 FarmTab:CreateSlider({Name="Attack Delay", Range={0.04,0.25}, Increment=0.01,
@@ -1579,6 +1839,40 @@ BuyTab:CreateToggle({Name="Auto Random Fruit (Cousin)", CurrentValue=BF.AutoRand
 BuyTab:CreateButton({Name="Roll Random Fruit Now", Callback=function()
     pcall(function() CommF:InvokeServer("Cousin", "Buy") end)
 end})
+BuyTab:CreateToggle({Name="Auto Random Bone (Death King)", CurrentValue=BF.AutoRandomBone, Flag="ABBone",
+    Callback=function(v) BF.AutoRandomBone=v end})
+BuyTab:CreateToggle({Name="Auto Legendary Sword Dealer", CurrentValue=BF.AutoLegendarySword, Flag="ABLS",
+    Callback=function(v) BF.AutoLegendarySword=v end})
+BuyTab:CreateToggle({Name="Auto Haki Color Dealer", CurrentValue=BF.AutoHakiColor, Flag="ABHC",
+    Callback=function(v) BF.AutoHakiColor=v end})
+BuyTab:CreateToggle({Name="Auto Buy Target Fruit Stock", CurrentValue=BF.AutoBuyFruitStock, Flag="ABFS",
+    Callback=function(v) BF.AutoBuyFruitStock=v end})
+BuyTab:CreateDropdown({Name="Target Stock Fruit",
+    Options={"Rocket-Rocket","Spin-Spin","Blade-Blade","Bomb-Bomb","Smoke-Smoke","Spike-Spike","Flame-Flame",
+             "Ice-Ice","Sand-Sand","Dark-Dark","Light-Light","Magma-Magma","Quake-Quake","Buddha-Buddha",
+             "Love-Love","Spider-Spider","Sound-Sound","Phoenix-Phoenix","Portal-Portal","Rumble-Rumble",
+             "Pain-Pain","Blizzard-Blizzard","Gravity-Gravity","Mammoth-Mammoth","T-Rex-T-Rex",
+             "Dough-Dough","Shadow-Shadow","Venom-Venom","Control-Control","Spirit-Spirit","Dragon-Dragon",
+             "Leopard-Leopard","Kitsune-Kitsune"},
+    CurrentOption={BF.TargetFruit}, Flag="TFruit", Callback=function(v) BF.TargetFruit=unwrapDropdown(v) end})
+BuyTab:CreateSection("Fighting Styles & Race")
+BuyTab:CreateDropdown({Name="Fighting Style",
+    Options={"BlackLeg","Electro","FishmanKarate","DragonClaw","Superhuman","DeathStep",
+             "SharkmanKarate","ElectricClaw","DragonTalon","Godhuman","SanguineArt"},
+    CurrentOption={BF.SelectedStyle}, Flag="FStyle", Callback=function(v) BF.SelectedStyle=unwrapDropdown(v) end})
+BuyTab:CreateButton({Name="Buy Selected Fighting Style", Callback=function()
+    local map = {
+        BlackLeg="BuyBlackLeg", Electro="BuyElectro", FishmanKarate="BuyFishmanKarate",
+        DragonClaw="BuyDragonClaw", Superhuman="BuySuperhuman", DeathStep="BuyDeathStep",
+        SharkmanKarate="BuySharkmanKarate", ElectricClaw="BuyElectricClaw",
+        DragonTalon="BuyDragonTalon", Godhuman="BuyGodhuman", SanguineArt="BuySanguineArt"
+    }
+    local cmd = map[BF.SelectedStyle]
+    if cmd then pcall(function() CommF:InvokeServer(cmd) end) end
+end})
+BuyTab:CreateButton({Name="Reroll Race (Fragments)", Callback=function()
+    pcall(function() CommF:InvokeServer("BlackbeardReward", "Reroll", "2") end)
+end})
 
 -- Combat
 CombatTab:CreateToggle({Name="Aimbot", CurrentValue=BF.Aimbot, Flag="Aim",
@@ -1603,6 +1897,13 @@ CombatTab:CreateToggle({Name="Auto Kill Aura", CurrentValue=BF.AutoKillAura, Fla
     Callback=function(v) BF.AutoKillAura=v end})
 CombatTab:CreateSlider({Name="Kill Aura Radius", Range={5,60}, Increment=1, CurrentValue=BF.KillAuraRadius, Flag="KAR",
     Callback=function(v) BF.KillAuraRadius=v end})
+CombatTab:CreateSection("PvP & Ken")
+CombatTab:CreateToggle({Name="Auto Bounty Hunt", CurrentValue=BF.AutoBounty, Flag="ABounty",
+    Callback=function(v) BF.AutoBounty=v end})
+CombatTab:CreateSlider({Name="Bounty Hunt Range", Range={500,5000}, Increment=100, CurrentValue=BF.BountyRange, Flag="BRng",
+    Callback=function(v) BF.BountyRange=v end})
+CombatTab:CreateToggle({Name="Auto Farm Ken (Observation)", CurrentValue=BF.AutoFarmKen, Flag="AFKen",
+    Callback=function(v) BF.AutoFarmKen=v end})
 
 -- Player
 PlayerTab:CreateToggle({Name="Speed", CurrentValue=BF.SpeedEnabled, Flag="Sp",
@@ -1683,12 +1984,41 @@ ESPTab:CreateSlider({Name="ESP Max Dist", Range={100,5000}, Increment=50, Curren
     Callback=function(v) BF.ESPMaxDist=v end})
 
 -- Raid / Trial
+RaidTab:CreateDropdown({Name="Raid Chip",
+    Options={"Flame","Ice","Quake","Light","Dark","Spider","Rumble","Magma","Buddha","Sand","Phoenix","Dough"},
+    CurrentOption={BF.SelectedChip}, Flag="RChip", Callback=function(v) BF.SelectedChip=unwrapDropdown(v) end})
+RaidTab:CreateToggle({Name="Auto Buy Raid Chip", CurrentValue=BF.AutoBuyChip, Flag="ABChip",
+    Callback=function(v) BF.AutoBuyChip=v end})
 RaidTab:CreateToggle({Name="Auto Raid", CurrentValue=BF.AutoRaid, Flag="AR",
     Callback=function(v) BF.AutoRaid=v end})
 RaidTab:CreateToggle({Name="Auto Raid Kill", CurrentValue=BF.AutoRaidKill, Flag="ARK",
     Callback=function(v) BF.AutoRaidKill=v end})
+RaidTab:CreateToggle({Name="Auto Next Raid Island", CurrentValue=BF.AutoNextRaidIsland, Flag="ANRI",
+    Callback=function(v) BF.AutoNextRaidIsland=v end})
 RaidTab:CreateToggle({Name="Auto Trial", CurrentValue=BF.AutoTrial, Flag="AT",
     Callback=function(v) BF.AutoTrial=v end})
+
+-- Sea Events & Special Quests
+SeaTab:CreateSection("Sea 3 Events")
+SeaTab:CreateToggle({Name="Auto Sail Boat (Danger Zone)", CurrentValue=BF.AutoSailBoat, Flag="ASBoat",
+    Callback=function(v) BF.AutoSailBoat=v end})
+SeaTab:CreateToggle({Name="Auto Sea Events (Terror/Shark/Ghost)", CurrentValue=BF.AutoSeaEvents, Flag="ASEvt",
+    Callback=function(v) BF.AutoSeaEvents=v end})
+SeaTab:CreateToggle({Name="Auto Mirage & Blue Gear", CurrentValue=BF.AutoMirage, Flag="AMir",
+    Callback=function(v) BF.AutoMirage=v end})
+SeaTab:CreateToggle({Name="Auto Kitsune Island", CurrentValue=BF.AutoKitsune, Flag="AKit",
+    Callback=function(v) BF.AutoKitsune=v end})
+SeaTab:CreateToggle({Name="Auto Leviathan", CurrentValue=BF.AutoLeviathan, Flag="ALev",
+    Callback=function(v) BF.AutoLeviathan=v end})
+SeaTab:CreateSection("Special Bosses & Puzzles")
+SeaTab:CreateToggle({Name="Auto Cake Prince / Dough King", CurrentValue=BF.AutoCakePrince, Flag="ACP",
+    Callback=function(v) BF.AutoCakePrince=v end})
+SeaTab:CreateToggle({Name="Auto Rip Indra", CurrentValue=BF.AutoRipIndra, Flag="ARI",
+    Callback=function(v) BF.AutoRipIndra=v end})
+SeaTab:CreateToggle({Name="Auto Elite Hunter", CurrentValue=BF.AutoEliteHunter, Flag="AEH",
+    Callback=function(v) BF.AutoEliteHunter=v end})
+SeaTab:CreateToggle({Name="Auto Saber Quest", CurrentValue=BF.AutoSaber, Flag="ASab",
+    Callback=function(v) BF.AutoSaber=v end})
 
 -- Fruit / Server
 FruitTab:CreateToggle({Name="Fruit Sniper", CurrentValue=BF.AdvancedFruitSniper, Flag="AFS",
@@ -1711,6 +2041,7 @@ FruitTab:CreateSlider({Name="Sniper Range", Range={500,5000}, Increment=50, Curr
     Callback=function(v) BF.SniperRange=v end})
 
 -- Misc
+local StatusPara = MiscTab:CreateParagraph({Title = "Player Status", Content = "Loading..."})
 MiscTab:CreateToggle({Name="Auto Stats", CurrentValue=BF.AutoStats, Flag="AS",
     Callback=function(v) BF.AutoStats=v end})
 MiscTab:CreateDropdown({Name="Stat", Options={"Melee","Defense","Sword","Gun","Demon Fruit"},
@@ -1823,6 +2154,8 @@ task.spawn(function()
         pcall(function()
             local anyFarm = BF.AutoFarm or BF.AutoBoss or BF.AutoSeaBeast
                 or BF.AutoMaterial or BF.AutoRaid or BF.AutoTrial or BF.AutoMastery
+                or BF.AutoSeaEvents or BF.AutoCakePrince or BF.AutoRipIndra
+                or BF.AutoEliteHunter or BF.AutoSaber or BF.AutoBounty or BF.AutoLeviathan
             maintainHoverBV(anyFarm)
 
             if BF.AutoFarm and BF.FarmMode == "Level" then stepFarmLevel() end
@@ -1832,9 +2165,20 @@ task.spawn(function()
             if BF.AutoRaid then stepAutoRaid() end
             if BF.AutoTrial then stepAutoTrial() end
             if BF.AutoMastery then stepFarmMastery() end
-            if BF.AutoChest then stepAutoChest() end
+            if BF.AutoChest then
+                stepAutoChest()
+                if BF.AutoChestHop and #chestCache == 0 then serverHop(true) end
+            end
             if BF.AutoRace then stepAutoRace() end
             if BF.AutoAwaken then stepAutoAwaken() end
+            if BF.AutoSailBoat or BF.AutoSeaEvents or BF.AutoMirage or BF.AutoKitsune or BF.AutoLeviathan then
+                stepSeaEvents()
+            end
+            if BF.AutoCakePrince or BF.AutoRipIndra or BF.AutoEliteHunter or BF.AutoSaber then
+                stepSpecialQuests()
+            end
+            if BF.AutoBounty then stepAutoBounty() end
+            if BF.AutoFarmKen then stepAutoFarmKen() end
             autoKillAura()
         end)
         task.wait(BF.AttackDelay)
@@ -1863,6 +2207,19 @@ task.spawn(function()
                 end
                 if not found then serverHop(true) end
             end
+            pcall(function()
+                local data = player:FindFirstChild("Data")
+                local lvl = data and data:FindFirstChild("Level") and data.Level.Value or 0
+                local beli = data and data:FindFirstChild("Beli") and data.Beli.Value or 0
+                local frags = data and data:FindFirstChild("Fragments") and data.Fragments.Value or 0
+                local race = data and data:FindFirstChild("Race") and data.Race.Value or "?"
+                local mirage = (workspace:FindFirstChild("Map") and workspace.Map:FindFirstChild("Mirage Island")) and "YES" or "NO"
+                StatusPara:Set({
+                    Title = "Player Status (" .. CurrentSeaName .. ")",
+                    Content = string.format("Lv: %s | Beli: %s | Frags: %s | Race: %s | Mirage: %s",
+                        tostring(lvl), tostring(beli), tostring(frags), tostring(race), mirage)
+                })
+            end)
         end)
         task.wait(1.5)
     end
