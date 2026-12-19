@@ -135,6 +135,17 @@ do
         accentLine.BackgroundColor3 = Color3.fromRGB(220, 45, 70)
         accentLine.BorderSizePixel = 0
 
+        local uiLocked = false
+        local lockBtn = Instance.new("TextButton", top)
+        lockBtn.Size = UDim2.new(0, 32, 0, 26)
+        lockBtn.Position = UDim2.new(1, -108, 0.5, -13)
+        lockBtn.BackgroundColor3 = Color3.fromRGB(36, 36, 48)
+        lockBtn.Text = "🔓"
+        lockBtn.Font = Enum.Font.GothamBold
+        lockBtn.TextSize = 13
+        lockBtn.TextColor3 = Color3.fromRGB(240, 240, 245)
+        Instance.new("UICorner", lockBtn).CornerRadius = UDim.new(0, 6)
+
         local minBtn = Instance.new("TextButton", top)
         minBtn.Size = UDim2.new(0, 32, 0, 26)
         minBtn.Position = UDim2.new(1, -72, 0.5, -13)
@@ -154,6 +165,35 @@ do
         closeBtn.TextSize = 13
         closeBtn.TextColor3 = Color3.fromRGB(255, 255, 255)
         Instance.new("UICorner", closeBtn).CornerRadius = UDim.new(0, 6)
+
+        lockBtn.MouseButton1Click:Connect(function()
+            uiLocked = not uiLocked
+            lockBtn.Text = uiLocked and "🔒" or "🔓"
+            lockBtn.BackgroundColor3 = uiLocked and Color3.fromRGB(220, 45, 70) or Color3.fromRGB(36, 36, 48)
+            Rayfield:Notify({Title = "lkimlam hub", Content = uiLocked and "Menu LOCKED (Anti-Misclick ON)" or "Menu UNLOCKED", Duration = 2})
+        end)
+
+        local function bindSafeTap(btn, allowWhenLocked, onTap)
+            local tapStart = nil
+            btn.InputBegan:Connect(function(i)
+                if i.UserInputType == Enum.UserInputType.MouseButton1 or i.UserInputType == Enum.UserInputType.Touch then
+                    tapStart = i.Position
+                end
+            end)
+            btn.InputEnded:Connect(function(i)
+                if tapStart and (i.UserInputType == Enum.UserInputType.MouseButton1 or i.UserInputType == Enum.UserInputType.Touch) then
+                    local dist = (i.Position - tapStart).Magnitude
+                    tapStart = nil
+                    if dist <= 8 then
+                        if uiLocked and not allowWhenLocked then
+                            Rayfield:Notify({Title = "UI Locked", Content = "Bam 🔒 tren goc de mo khoa!", Duration = 1.5})
+                            return
+                        end
+                        onTap()
+                    end
+                end
+            end)
+        end
 
         local minimized = false
         minBtn.MouseButton1Click:Connect(function()
@@ -245,7 +285,7 @@ do
                 tabBtn.BackgroundColor3 = Color3.fromRGB(220, 45, 70)
                 tabBtn.TextColor3 = Color3.fromRGB(255, 255, 255)
             end
-            tabBtn.MouseButton1Click:Connect(activate)
+            bindSafeTap(tabBtn, true, activate)
             table.insert(tabs, {Btn = tabBtn, Page = page})
 
             local TabObj = {}
@@ -288,10 +328,11 @@ do
 
             function TabObj:CreateButton(opts)
                 opts = opts or {}
+                local origText = "  " .. tostring(opts.Name or "Button")
                 local btn = Instance.new("TextButton", page)
                 btn.Size = UDim2.new(1, 0, 0, 36)
                 btn.BackgroundColor3 = Color3.fromRGB(28, 28, 38)
-                btn.Text = "  " .. tostring(opts.Name or "Button")
+                btn.Text = origText
                 btn.Font = Enum.Font.GothamSemibold
                 btn.TextSize = 12
                 btn.TextXAlignment = Enum.TextXAlignment.Left
@@ -299,7 +340,24 @@ do
                 btn.AutoButtonColor = false
                 Instance.new("UICorner", btn).CornerRadius = UDim.new(0, 7)
                 local st = Instance.new("UIStroke", btn); st.Color = Color3.fromRGB(45, 45, 60); st.Thickness = 1
-                btn.MouseButton1Click:Connect(function()
+                local confirmPending = false
+                bindSafeTap(btn, false, function()
+                    if opts.Confirm and not confirmPending then
+                        confirmPending = true
+                        btn.Text = "  [Tap again to confirm] " .. tostring(opts.Name or "")
+                        btn.TextColor3 = Color3.fromRGB(255, 200, 70)
+                        task.delay(3, function()
+                            confirmPending = false
+                            if btn and btn.Parent then
+                                btn.Text = origText
+                                btn.TextColor3 = Color3.fromRGB(235, 235, 245)
+                            end
+                        end)
+                        return
+                    end
+                    confirmPending = false
+                    btn.Text = origText
+                    btn.TextColor3 = Color3.fromRGB(235, 235, 245)
                     if opts.Callback then task.spawn(opts.Callback) end
                 end)
                 return btn
@@ -332,7 +390,7 @@ do
                 pTxt.TextColor3 = Color3.fromRGB(255, 255, 255)
                 pTxt.Text = state and "ON" or "OFF"
 
-                btn.MouseButton1Click:Connect(function()
+                bindSafeTap(btn, false, function()
                     state = not state
                     pill.BackgroundColor3 = state and Color3.fromRGB(220, 45, 70) or Color3.fromRGB(55, 55, 70)
                     pTxt.Text = state and "ON" or "OFF"
@@ -381,6 +439,7 @@ do
 
                 local sDrag = false
                 bar.InputBegan:Connect(function(i)
+                    if uiLocked then return end
                     if i.UserInputType == Enum.UserInputType.MouseButton1 or i.UserInputType == Enum.UserInputType.Touch then
                         sDrag = true; setFromX(i.Position.X)
                         i.Changed:Connect(function()
@@ -441,7 +500,7 @@ do
                         ob.TextColor3 = Color3.fromRGB(230, 230, 240)
                         ob.Text = tostring(opt)
                         Instance.new("UICorner", ob).CornerRadius = UDim.new(0, 5)
-                        ob.MouseButton1Click:Connect(function()
+                        bindSafeTap(ob, false, function()
                             cur = opt
                             open = false
                             holder.Size = UDim2.new(1, 0, 0, 38)
@@ -452,7 +511,7 @@ do
                 end
                 rebuild(options)
 
-                head.MouseButton1Click:Connect(function()
+                bindSafeTap(head, false, function()
                     open = not open
                     holder.Size = open and UDim2.new(1, 0, 0, 166) or UDim2.new(1, 0, 0, 38)
                 end)
@@ -2699,7 +2758,7 @@ BuyTab:CreateButton({Name="Buy Selected Fighting Style", Callback=function()
     local cmd = map[BF.SelectedStyle]
     if cmd then pcall(function() CommF:InvokeServer(cmd) end) end
 end})
-BuyTab:CreateButton({Name="Reroll Race (Fragments)", Callback=function()
+BuyTab:CreateButton({Name="Reroll Race (Fragments)", Confirm=true, Callback=function()
     pcall(function() CommF:InvokeServer("BlackbeardReward", "Reroll", "2") end)
 end})
 
@@ -2765,9 +2824,9 @@ TPTab:CreateToggle({Name="Use Sea 3 Portals (Fast TP)", CurrentValue=BF.PortalTP
 TPTab:CreateButton({Name="Stop Teleport", Callback=stopTween})
 
 TPTab:CreateSection("Sea Travel")
-TPTab:CreateButton({Name="Travel to First Sea", Callback=function() pcall(function() CommF:InvokeServer("TravelMain") end) end})
-TPTab:CreateButton({Name="Travel to Second Sea", Callback=function() pcall(function() CommF:InvokeServer("TravelDressrosa") end) end})
-TPTab:CreateButton({Name="Travel to Third Sea", Callback=function() pcall(function() CommF:InvokeServer("TravelZou") end) end})
+TPTab:CreateButton({Name="Travel to First Sea", Confirm=true, Callback=function() pcall(function() CommF:InvokeServer("TravelMain") end) end})
+TPTab:CreateButton({Name="Travel to Second Sea", Confirm=true, Callback=function() pcall(function() CommF:InvokeServer("TravelDressrosa") end) end})
+TPTab:CreateButton({Name="Travel to Third Sea", Confirm=true, Callback=function() pcall(function() CommF:InvokeServer("TravelZou") end) end})
 TPTab:CreateButton({Name="Submerged Island (Tiki NPC / Dive)", Callback=function() task.spawn(travelToSubmergedIsland) end})
 
 TPTab:CreateSection("Teleport to Player")
@@ -2884,9 +2943,9 @@ FruitTab:CreateToggle({Name="Auto Store Inventory", CurrentValue=BF.AutoStoreInv
 FruitTab:CreateButton({Name="Store All Fruit Now", Callback=storeAllFruit})
 FruitTab:CreateToggle({Name="Fruit Hop (No Fruit)", CurrentValue=BF.FruitServerHop, Flag="FSH",
     Callback=function(v) BF.FruitServerHop=v end})
-FruitTab:CreateButton({Name="Hop Low-Player Server", Callback=function() serverHop(true) end})
-FruitTab:CreateButton({Name="Hop Random Server", Callback=function() serverHop(false) end})
-FruitTab:CreateButton({Name="Rejoin Server", Callback=function()
+FruitTab:CreateButton({Name="Hop Low-Player Server", Confirm=true, Callback=function() serverHop(true) end})
+FruitTab:CreateButton({Name="Hop Random Server", Confirm=true, Callback=function() serverHop(false) end})
+FruitTab:CreateButton({Name="Rejoin Server", Confirm=true, Callback=function()
     TeleportService:TeleportToPlaceInstance(PlaceId, game.JobId, player)
 end})
 FruitTab:CreateSlider({Name="Sniper Range", Range={500,5000}, Increment=50, CurrentValue=BF.SniperRange, Flag="SR",
