@@ -30,25 +30,55 @@ for _, container in ipairs({GuiParent, CoreGui}) do
     end
 end
 
--- Load Rayfield (Sirius primary + shlexware fallback)
-local okRF, Rayfield = pcall(function()
-    return loadstring(game:HttpGet("https://sirius.menu/rayfield"))()
-end)
-if not okRF or not Rayfield then
-    okRF, Rayfield = pcall(function()
-        return loadstring(game:HttpGet("https://raw.githubusercontent.com/shlexware/Rayfield/main/source"))()
-    end)
+-- Load Rayfield (multi-mirror + request fallback for Delta)
+local function httpGetSafe(url)
+    local ok, res = pcall(function() return game:HttpGet(url, true) end)
+    if ok and type(res) == "string" and #res > 100 then return res end
+    local reqFn = request or http_request or (http and http.request)
+    if reqFn then
+        local ok2, resp = pcall(function() return reqFn({Url = url, Method = "GET"}) end)
+        if ok2 and type(resp) == "table" and type(resp.Body) == "string" and #resp.Body > 100 then
+            return resp.Body
+        end
+    end
+    return nil, tostring(res)
 end
-if not okRF or not Rayfield then
-    okRF, Rayfield = pcall(function()
-        return loadstring(game:HttpGet("https://cdn.jsdelivr.net/gh/shlexware/Rayfield@main/source.lua"))()
-    end)
+
+local rayfieldUrls = {
+    "https://raw.githubusercontent.com/SiriusSoftwareLtd/Rayfield/main/source.lua",
+    "https://cdn.jsdelivr.net/gh/SiriusSoftwareLtd/Rayfield@main/source.lua",
+    "https://sirius.menu/rayfield",
+    "https://raw.githubusercontent.com/shlexware/Rayfield/main/source",
+    "https://cdn.jsdelivr.net/gh/shlexware/Rayfield@main/source.lua",
+}
+
+local Rayfield, lastRFError = nil, "Unknown error"
+for _, url in ipairs(rayfieldUrls) do
+    local body, fetchErr = httpGetSafe(url)
+    if body then
+        local fn, compErr = loadstring(body)
+        if fn then
+            local ok, lib = pcall(fn)
+            if ok and lib then
+                Rayfield = lib
+                break
+            else
+                lastRFError = "Exec err: " .. tostring(lib)
+            end
+        else
+            lastRFError = "Compile err: " .. tostring(compErr)
+        end
+    else
+        lastRFError = "HTTP err: " .. tostring(fetchErr)
+    end
 end
-if not okRF or not Rayfield then
+
+if not Rayfield then
+    warn("[BF Ultimate v5] Rayfield load failed: " .. lastRFError)
     return game:GetService("StarterGui"):SetCore("SendNotification", {
-        Title = "ERROR",
-        Text = "Failed to load Rayfield UI!",
-        Duration = 5
+        Title = "Rayfield Error",
+        Text = lastRFError:sub(1, 120),
+        Duration = 8
     })
 end
 
