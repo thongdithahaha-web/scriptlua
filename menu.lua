@@ -120,8 +120,8 @@ local BF = getgenv().BF
 local defaults = {
     -- Farm
     AutoFarm = false, FarmMode = "Level", SelectWeapon = "Melee",
-    AutoQuest = true, BringMob = true, FastAttack = true, AttackDelay = 0.08,
-    FarmHeight = 18,
+    AutoQuest = true, BringMob = true, SuperBringMob = true, BringRadius = 600, BringAllMobs = false,
+    FastAttack = true, AttackDelay = 0.08, FarmHeight = 18,
     AutoChest = false, AutoChestHop = false, ChestRadius = 800, ChestDelay = 0.35,
     -- Boss / Sea / Mat
     AutoBoss = false, SelectedBoss = "Nearest", AutoBossHop = false,
@@ -296,27 +296,47 @@ local function hoverAboveCF(targetHRP, extraY)
     return CFrame.new(targetHRP.Position + Vector3.new(0, (BF.FarmHeight or 18) + (extraY or 0), 0))
 end
 
--- Throttled BringMob
+-- Throttled / Super BringMob (RenderStepped smooth lock)
 local lastBring = 0
-local function bringMobs(cf, targetName)
-    if not BF.BringMob then return end
-    if tick() - lastBring < 0.15 then return end
-    lastBring = tick()
+local ActiveBringCF = nil
+local ActiveBringName = nil
+
+local function pullMobsNow(cf, targetName)
+    if not cf then return end
     local enemies = workspace:FindFirstChild("Enemies")
     if not enemies then return end
+    local radius = BF.BringRadius or 600
+    pcall(function() sethiddenproperty(player, "SimulationRadius", math.huge) end)
+    pcall(function() player.SimulationRadius = math.huge end)
     for _, mob in ipairs(enemies:GetChildren()) do
-        if not targetName or mob.Name == targetName then
+        if BF.BringAllMobs or not targetName or mob.Name == targetName then
             local hum = mob:FindFirstChildOfClass("Humanoid")
             local mhrp = mob:FindFirstChild("HumanoidRootPart")
-            if hum and mhrp and hum.Health > 0 and (mhrp.Position - cf.Position).Magnitude < 300 then
+            if hum and mhrp and hum.Health > 0 and (mhrp.Position - cf.Position).Magnitude <= radius then
                 mhrp.CFrame = cf
                 mhrp.CanCollide = false
                 hum.WalkSpeed = 0
                 hum.JumpPower = 0
                 mhrp.AssemblyLinearVelocity = Vector3.zero
-                pcall(function() sethiddenproperty(player, "SimulationRadius", math.huge) end)
+                mhrp.AssemblyAngularVelocity = Vector3.zero
             end
         end
+    end
+end
+
+local function bringMobs(cf, targetName)
+    if not BF.BringMob and not BF.SuperBringMob then
+        ActiveBringCF = nil
+        ActiveBringName = nil
+        return
+    end
+    ActiveBringCF = cf
+    ActiveBringName = targetName
+    if BF.SuperBringMob then
+        pullMobsNow(cf, targetName)
+    elseif tick() - lastBring >= 0.12 then
+        lastBring = tick()
+        pullMobsNow(cf, targetName)
     end
 end
 
@@ -486,9 +506,16 @@ local QuestData = {
     {2375, 2399, "ChocQuest2",       2, "Candy Rebel",          CFrame.new(47, 25, -12890)},
     {2400, 2449, "CandyQuest1",      1, "Candy Pirate",         CFrame.new(-1310, 60, -14500)},
     {2450, 2474, "CandyQuest1",      2, "Snow Demon",           CFrame.new(-830, 60, -14540)},
-    {2475, 2524, "TikiQuest1",       1, "Isle Outlaw",          CFrame.new(-16470, 12, -190)},
+    {2475, 2499, "TikiQuest1",       1, "Isle Outlaw",          CFrame.new(-16470, 12, -190)},
+    {2500, 2524, "TikiQuest1",       2, "Island Boy",           CFrame.new(-16850, 12, -230)},
     {2525, 2549, "TikiQuest2",       1, "Sun-kissed Warrior",   CFrame.new(-16350, 25, 1080)},
-    {2550, 99999,"TikiQuest3",       1, "Isle Champion",        CFrame.new(-16600, 25, 1200)},
+    {2550, 2574, "TikiQuest2",       2, "Isle Champion",        CFrame.new(-16600, 25, 1200)},
+    {2575, 2599, "TikiQuest3",       1, "Serpent Hunter",       CFrame.new(-16650, 105, 1520)},
+    {2600, 2649, "TikiQuest3",       2, "Skull Slayer",         CFrame.new(-16800, 72, 1650)},
+    {2650, 2749, "SubmergedQuest1",  1, "Reef Bandit",          CFrame.new(-16600, 25, 1200)},
+    {2750, 2849, "SubmergedQuest2",  1, "Deepsea Guard",        CFrame.new(-16650, 105, 1520)},
+    {2850, 3000, "SubmergedQuest3",  1, "Abyssal Warrior",      CFrame.new(-16800, 72, 1650)},
+    {3001, 99999,"SubmergedQuest3",  2, "Abyssal Warrior",      CFrame.new(-16800, 72, 1650)},
 }
 
 local BossList = {
@@ -528,6 +555,7 @@ local BossList = {
     ["Dough King"] = CFrame.new(-2151, 149, -12404),
     ["Soul Reaper"] = CFrame.new(-9524, 315, 6656),
     ["rip_indra True Form"] = CFrame.new(-5359, 424, -2735),
+    ["Tyrant of the Skies"] = CFrame.new(-16250, 150, 1380),
 }
 
 local MaterialMobs = {
@@ -579,6 +607,8 @@ local Islands = {
     ["Haunted Castle"] = CFrame.new(-9515, 164, 5786),
     ["Sea of Treats"] = CFrame.new(-2021, 37, -12028),
     ["Tiki Outpost"] = CFrame.new(-16220, 9, 440),
+    ["Mansion (Turtle)"] = CFrame.new(-12550, 337, -7500),
+    ["Temple of Time"] = CFrame.new(28286, 14896, 102),
 }
 
 local PromoCodes = {
@@ -917,8 +947,17 @@ local function stepFarmLevel()
     if BF.AutoQuest then
         pcall(function()
             local questUI = player.PlayerGui:FindFirstChild("Main")
-            local questVisible = questUI and questUI:FindFirstChild("Quest") and questUI.Quest.Visible
-            if not questVisible then
+            local questFrame = questUI and questUI:FindFirstChild("Quest")
+            if questFrame and questFrame.Visible then
+                local titleLbl = questFrame:FindFirstChild("Container")
+                    and questFrame.Container:FindFirstChild("QuestTitle")
+                    and questFrame.Container.QuestTitle:FindFirstChild("Title")
+                if titleLbl and not titleLbl.Text:find(mobName) then
+                    CommF:InvokeServer("AbandonQuest")
+                    task.wait(0.1)
+                    CommF:InvokeServer("StartQuest", questName, questId)
+                end
+            else
                 CommF:InvokeServer("StartQuest", questName, questId)
             end
         end)
@@ -934,7 +973,7 @@ local function stepFarmLevel()
     local target
     local enemies = workspace:FindFirstChild("Enemies")
     if enemies then
-        local bestD = 800
+        local bestD = 1000
         for _, mob in ipairs(enemies:GetChildren()) do
             if mob.Name == mobName then
                 local hum = mob:FindFirstChildOfClass("Humanoid")
@@ -945,12 +984,29 @@ local function stepFarmLevel()
                 end
             end
         end
+        -- Fallback: nếu không thấy mob đúng tên trong server (do update map/quest mới), chọn mob level cao nhất phù hợp
+        if not target then
+            local lvl = getLevel()
+            local bestLvl = -1
+            for _, mob in ipairs(enemies:GetChildren()) do
+                local hum = mob:FindFirstChildOfClass("Humanoid")
+                local mhrp = mob:FindFirstChild("HumanoidRootPart")
+                if hum and hum.Health > 0 and mhrp and not BossList[mob.Name] then
+                    local dName = hum.DisplayName or mob.Name
+                    local mLvl = tonumber(dName:match("Lv%.?%s*(%d+)")) or 0
+                    if mLvl <= lvl and mLvl >= bestLvl then
+                        bestLvl = mLvl
+                        target = mob
+                    end
+                end
+            end
+        end
     end
 
     if target and target:FindFirstChild("HumanoidRootPart") then
         local eHRP = target.HumanoidRootPart
         moveToTarget(hrp, hoverAboveCF(eHRP))
-        bringMobs(eHRP.CFrame, mobName)
+        bringMobs(eHRP.CFrame, target.Name)
         fastAttack()
         autoSkill()
     elseif (hrp.Position - mobCF.Position).Magnitude > 30 then
@@ -1779,6 +1835,12 @@ FarmTab:CreateToggle({Name="Auto Quest", CurrentValue=BF.AutoQuest, Flag="AQ",
     Callback=function(v) BF.AutoQuest=v end})
 FarmTab:CreateToggle({Name="Bring Mob", CurrentValue=BF.BringMob, Flag="BM",
     Callback=function(v) BF.BringMob=v end})
+FarmTab:CreateToggle({Name="Super Bring Mob (Ultra Smooth)", CurrentValue=BF.SuperBringMob, Flag="SBM",
+    Callback=function(v) BF.SuperBringMob=v end})
+FarmTab:CreateToggle({Name="Bring All Nearby Mobs", CurrentValue=BF.BringAllMobs, Flag="BAM",
+    Callback=function(v) BF.BringAllMobs=v end})
+FarmTab:CreateSlider({Name="Bring Radius", Range={200,1000}, Increment=25, CurrentValue=BF.BringRadius, Flag="BRad",
+    Callback=function(v) BF.BringRadius=v end})
 FarmTab:CreateToggle({Name="Fast Attack", CurrentValue=BF.FastAttack, Flag="FA",
     Callback=function(v) BF.FastAttack=v end})
 FarmTab:CreateToggle({Name="Auto Chest", CurrentValue=BF.AutoChest, Flag="AC",
@@ -1810,7 +1872,7 @@ BossTab:CreateDropdown({Name="Boss",
              "Fishman Lord","Thunder God","Cyborg","Diamond","Jeremy","Fajita","Don Swan",
              "Smoke Admiral","Cursed Captain","Darkbeard","Order","Awakened Ice Admiral","Tide Keeper",
              "Stone","Island Empress","Kilo Admiral","Captain Elephant","Beautiful Pirate",
-             "Cake Queen","Dough King","Soul Reaper","rip_indra True Form"},
+             "Cake Queen","Dough King","Soul Reaper","rip_indra True Form","Tyrant of the Skies"},
     CurrentOption={BF.SelectedBoss}, Flag="SB", Callback=function(v) BF.SelectedBoss=unwrapDropdown(v) end})
 BossTab:CreateToggle({Name="Auto Boss Hop", CurrentValue=BF.AutoBossHop, Flag="ABH",
     Callback=function(v) BF.AutoBossHop=v end})
@@ -1853,7 +1915,7 @@ BuyTab:CreateDropdown({Name="Target Stock Fruit",
              "Love-Love","Spider-Spider","Sound-Sound","Phoenix-Phoenix","Portal-Portal","Rumble-Rumble",
              "Pain-Pain","Blizzard-Blizzard","Gravity-Gravity","Mammoth-Mammoth","T-Rex-T-Rex",
              "Dough-Dough","Shadow-Shadow","Venom-Venom","Control-Control","Spirit-Spirit","Dragon-Dragon",
-             "Leopard-Leopard","Kitsune-Kitsune"},
+             "Leopard-Leopard","Kitsune-Kitsune","Gas-Gas","Yeti-Yeti","Creation-Creation","Eagle-Eagle"},
     CurrentOption={BF.TargetFruit}, Flag="TFruit", Callback=function(v) BF.TargetFruit=unwrapDropdown(v) end})
 BuyTab:CreateSection("Fighting Styles & Race")
 BuyTab:CreateDropdown({Name="Fighting Style",
@@ -2157,6 +2219,10 @@ task.spawn(function()
                 or BF.AutoSeaEvents or BF.AutoCakePrince or BF.AutoRipIndra
                 or BF.AutoEliteHunter or BF.AutoSaber or BF.AutoBounty or BF.AutoLeviathan
             maintainHoverBV(anyFarm)
+            if not anyFarm then
+                ActiveBringCF = nil
+                ActiveBringName = nil
+            end
 
             if BF.AutoFarm and BF.FarmMode == "Level" then stepFarmLevel() end
             if BF.AutoBoss then stepFarmBoss() end
@@ -2189,6 +2255,7 @@ RunService.RenderStepped:Connect(function()
     if BF.Aimbot then pcall(aimbotLoop) end
     pcall(noclipStep)
     if BF.ObservationDodge then pcall(observationDodge) end
+    if BF.SuperBringMob and ActiveBringCF then pcall(pullMobsNow, ActiveBringCF, ActiveBringName) end
     pcall(updateESP)
 end)
 
