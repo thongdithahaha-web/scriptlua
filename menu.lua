@@ -165,6 +165,12 @@ local defaults = {
     SuperLagFix = false, Fullbright = false, AntiCheatSoft = true,
     AntiAFK = true, AntiKick = true, AntiBreak = true,
     ShowFOV = true,
+    -- Pro Upgrades
+    NoAttackAnim = true, PortalTP = true,
+    AutoFarmNearest = false, AutoFarmBone = false,
+    BoatFly = true, AutoPrehistoric = false,
+    WhiteScreen = false, AutoRejoin = true,
+    WebhookURL = "", AutoWebhook = false,
 }
 for k, v in pairs(defaults) do
     if BF[k] == nil then BF[k] = v end
@@ -213,19 +219,37 @@ local function getLevel()
     return ok and lvl or 1
 end
 
--- Safe Tween with anti-gravity BodyVelocity, noclip & cancellation
-local activeTween = nil
+-- Heartbeat Step Tween with Portal Shortcut, BodyVelocity, Noclip & instant redirect
 local activeBV = nil
 local isTweening = false
+local tweenTargetCF = nil
+
 local function stopTween()
     isTweening = false
-    if activeTween then
-        pcall(function() activeTween:Cancel() end)
-        activeTween = nil
-    end
+    tweenTargetCF = nil
     if activeBV then
         pcall(function() activeBV:Destroy() end)
         activeBV = nil
+    end
+end
+
+local Sea3Portals = {
+    Vector3.new(-5058, 314, -3155), -- Castle on the Sea
+    Vector3.new(5741, 611, -276),   -- Hydra Island
+    Vector3.new(-12471, 374, -7551),-- Mansion
+    Vector3.new(28286, 14896, 102), -- Temple of Time
+}
+
+local function tryPortalShortcut(hrp, destPos)
+    if not BF.PortalTP or not Sea3 then return end
+    local curDist = (hrp.Position - destPos).Magnitude
+    if curDist < 3500 then return end
+    for _, portalPos in ipairs(Sea3Portals) do
+        if (portalPos - destPos).Magnitude + 800 < curDist then
+            pcall(function() CommF:InvokeServer("requestEntrance", portalPos) end)
+            task.wait(0.25)
+            break
+        end
     end
 end
 
@@ -233,38 +257,43 @@ local function tweenTo(cf, speed)
     speed = math.max(speed or BF.TweenSpeed or 150, 20)
     local hrp = getHRP()
     if not hrp or not hrp.Parent then return end
-    stopTween()
+
+    tryPortalShortcut(hrp, cf.Position)
 
     local dist = (hrp.Position - cf.Position).Magnitude
-    if dist < 5 then
+    if dist < 8 then
         hrp.CFrame = cf
         return
     end
 
+    tweenTargetCF = cf
     isTweening = true
-    local bv = Instance.new("BodyVelocity")
-    bv.MaxForce = Vector3.new(9e9, 9e9, 9e9)
-    bv.Velocity = Vector3.zero
-    bv.Parent = hrp
-    activeBV = bv
-
-    local t = math.max(dist / speed, 0.05)
-    local tw = TweenService:Create(hrp, TweenInfo.new(t, Enum.EasingStyle.Linear), {CFrame = cf})
-    activeTween = tw
-    tw:Play()
-
-    local done = false
-    local conn
-    conn = tw.Completed:Connect(function()
-        done = true
-        if conn then conn:Disconnect() end
-    end)
-
-    while not done and isTweening do
-        if not hrp or not hrp.Parent then break end
-        task.wait(0.05)
+    if not activeBV or not activeBV.Parent then
+        local bv = Instance.new("BodyVelocity")
+        bv.MaxForce = Vector3.new(9e9, 9e9, 9e9)
+        bv.Velocity = Vector3.zero
+        bv.Parent = hrp
+        activeBV = bv
     end
-    stopTween()
+
+    local lastStep = tick()
+    while isTweening and tweenTargetCF == cf do
+        if not hrp or not hrp.Parent then break end
+        local now = tick()
+        local dt = math.min(now - lastStep, 0.08)
+        lastStep = now
+
+        local delta = cf.Position - hrp.Position
+        local d = delta.Magnitude
+        local curSpeed = math.max(BF.TweenSpeed or speed, 20)
+        if d <= math.max(curSpeed * dt, 8) then
+            hrp.CFrame = cf
+            break
+        end
+        hrp.CFrame = CFrame.new(hrp.Position + delta.Unit * (curSpeed * dt))
+        RunService.Heartbeat:Wait()
+    end
+    if tweenTargetCF == cf then stopTween() end
 end
 
 local function moveToTarget(hrp, cf)
@@ -807,6 +836,19 @@ local function fastAttack()
     if tick() - lastAttack < minDelay then return end
     lastAttack = tick()
     unlockCombatFramework()
+    if BF.NoAttackAnim then
+        pcall(function()
+            local hum = getHum()
+            local anim = hum and hum:FindFirstChildOfClass("Animator")
+            if anim then
+                for _, track in ipairs(anim:GetPlayingAnimationTracks()) do
+                    if track.Priority == Enum.AnimationPriority.Action or track.Name:lower():find("attack") or track.Name:lower():find("swing") then
+                        track:Stop(0)
+                    end
+                end
+            end
+        end)
+    end
     pcall(function()
         local char = getChar()
         local hrp = getHRP()
@@ -820,7 +862,7 @@ local function fastAttack()
             if enemies then
                 for _, mob in ipairs(enemies:GetChildren()) do
                     local hum = mob:FindFirstChildOfClass("Humanoid")
-                    local mhrp = mob:FindFirstChild("Head") or mob:FindFirstChild("HumanoidRootPart")
+                    local mhrp = mob:FindFirstChild("RightLowerArm") or mob:FindFirstChild("HumanoidRootPart") or mob:FindFirstChild("Head")
                     if hum and hum.Health > 0 and mhrp and (hrp.Position - mhrp.Position).Magnitude < 65 then
                         if not firstPart then firstPart = mhrp end
                         table.insert(hits, {mob, mhrp})
@@ -1188,6 +1230,49 @@ local function stepFarmMaterial()
     end
 end
 
+local function stepFarmNearest()
+    enableHaki(); enableKen(); equipWeapon()
+    local hrp = getHRP()
+    local enemies = workspace:FindFirstChild("Enemies")
+    if not hrp or not enemies then return end
+    local best, bestD = nil, 1500
+    for _, mob in ipairs(enemies:GetChildren()) do
+        local hum = mob:FindFirstChildOfClass("Humanoid")
+        local mhrp = mob:FindFirstChild("HumanoidRootPart")
+        if hum and hum.Health > 0 and mhrp and not BossList[mob.Name] then
+            local d = (hrp.Position - mhrp.Position).Magnitude
+            if d < bestD then bestD = d; best = mob end
+        end
+    end
+    if best and best:FindFirstChild("HumanoidRootPart") then
+        moveToTarget(hrp, hoverAboveCF(best.HumanoidRootPart))
+        bringMobs(best.HumanoidRootPart.CFrame, best.Name)
+        fastAttack(); autoSkill()
+    end
+end
+
+local function stepFarmBone()
+    enableHaki(); enableKen(); equipWeapon()
+    local hrp = getHRP()
+    local enemies = workspace:FindFirstChild("Enemies")
+    if not hrp or not enemies then return end
+    local boneMobs = {["Reborn Skeleton"]=true, ["Living Zombie"]=true, ["Demonic Soul"]=true, ["Posessed Mummy"]=true}
+    local target
+    for _, mob in ipairs(enemies:GetChildren()) do
+        if boneMobs[mob.Name] then
+            local hum = mob:FindFirstChildOfClass("Humanoid")
+            if hum and hum.Health > 0 then target = mob; break end
+        end
+    end
+    if target and target:FindFirstChild("HumanoidRootPart") then
+        moveToTarget(hrp, hoverAboveCF(target.HumanoidRootPart))
+        bringMobs(target.HumanoidRootPart.CFrame, target.Name)
+        fastAttack(); autoSkill()
+    else
+        tweenTo(CFrame.new(-9505, 172, 6160))
+    end
+end
+
 local function stepFarmMastery()
     if BF.AutoFarm and BF.FarmMode == "Level" then return end
     equipWeapon()
@@ -1296,7 +1381,12 @@ local function stepSeaEvents()
             if hum and hum.SeatPart ~= seat then
                 moveToTarget(hrp, seat.CFrame * CFrame.new(0, 3, 0))
             else
-                seat.CFrame = seat.CFrame * CFrame.new(0, 0, -4)
+                local baseCF = seat.CFrame * CFrame.new(0, 0, -5)
+                if BF.BoatFly then
+                    seat.CFrame = CFrame.new(baseCF.X, 38, baseCF.Z) * baseCF.Rotation
+                else
+                    seat.CFrame = baseCF
+                end
             end
         end
     end
@@ -1337,8 +1427,20 @@ local function stepSeaEvents()
     if BF.AutoKitsune then
         local map = workspace:FindFirstChild("Map")
         local kit = map and map:FindFirstChild("KitsuneIsland")
-        if kit and kit.PrimaryPart then
-            moveToTarget(hrp, kit.PrimaryPart.CFrame * CFrame.new(0, 30, 0))
+        if kit then
+            local ember = workspace:FindFirstChild("EmberTemplate", true) or kit:FindFirstChild("AzureEmber", true)
+            if ember and ember:IsA("BasePart") then
+                moveToTarget(hrp, ember.CFrame)
+            elseif kit.PrimaryPart then
+                moveToTarget(hrp, kit.PrimaryPart.CFrame * CFrame.new(0, 30, 0))
+            end
+        end
+    end
+    if BF.AutoPrehistoric then
+        local map = workspace:FindFirstChild("Map")
+        local pre = map and (map:FindFirstChild("PrehistoricIsland") or map:FindFirstChild("Prehistoric Island"))
+        if pre and pre.PrimaryPart then
+            moveToTarget(hrp, pre.PrimaryPart.CFrame * CFrame.new(0, 45, 0))
         end
     end
     if BF.AutoLeviathan then
@@ -1896,6 +1998,12 @@ local MiscTab   = Window:CreateTab("Misc", 4483362458)
 -- Farm
 FarmTab:CreateToggle({Name="Auto Farm Level", CurrentValue=BF.AutoFarm, Flag="AF",
     Callback=function(v) BF.AutoFarm=v; BF.FarmMode="Level" end})
+FarmTab:CreateToggle({Name="Auto Farm Nearest (No Quest)", CurrentValue=BF.AutoFarmNearest, Flag="AFN",
+    Callback=function(v) BF.AutoFarmNearest=v end})
+FarmTab:CreateToggle({Name="Auto Farm Bone (Haunted)", CurrentValue=BF.AutoFarmBone, Flag="AFB",
+    Callback=function(v) BF.AutoFarmBone=v end})
+FarmTab:CreateToggle({Name="No Attack Animation (Fast)", CurrentValue=BF.NoAttackAnim, Flag="NAA",
+    Callback=function(v) BF.NoAttackAnim=v end})
 FarmTab:CreateToggle({Name="Auto Quest", CurrentValue=BF.AutoQuest, Flag="AQ",
     Callback=function(v) BF.AutoQuest=v end})
 FarmTab:CreateToggle({Name="Bring Mob", CurrentValue=BF.BringMob, Flag="BM",
@@ -2056,6 +2164,8 @@ PlayerTab:CreateToggle({Name="Anti-BreakJoints", CurrentValue=BF.AntiBreak, Flag
 TPTab:CreateSection("Teleport Settings")
 TPTab:CreateSlider({Name="Teleport / Tween Speed", Range={50,400}, Increment=5, CurrentValue=BF.TweenSpeed, Flag="TPSpd",
     Callback=function(v) BF.TweenSpeed=v end})
+TPTab:CreateToggle({Name="Use Sea 3 Portals (Fast TP)", CurrentValue=BF.PortalTP, Flag="PTP",
+    Callback=function(v) BF.PortalTP=v end})
 TPTab:CreateButton({Name="Stop Teleport", Callback=stopTween})
 
 TPTab:CreateSection("Sea Travel")
@@ -2129,12 +2239,16 @@ RaidTab:CreateToggle({Name="Auto Trial", CurrentValue=BF.AutoTrial, Flag="AT",
 SeaTab:CreateSection("Sea 3 Events")
 SeaTab:CreateToggle({Name="Auto Sail Boat (Danger Zone)", CurrentValue=BF.AutoSailBoat, Flag="ASBoat",
     Callback=function(v) BF.AutoSailBoat=v end})
+SeaTab:CreateToggle({Name="Boat Fly (Avoid Rocks)", CurrentValue=BF.BoatFly, Flag="BFly",
+    Callback=function(v) BF.BoatFly=v end})
 SeaTab:CreateToggle({Name="Auto Sea Events (Terror/Shark/Ghost)", CurrentValue=BF.AutoSeaEvents, Flag="ASEvt",
     Callback=function(v) BF.AutoSeaEvents=v end})
 SeaTab:CreateToggle({Name="Auto Mirage & Blue Gear", CurrentValue=BF.AutoMirage, Flag="AMir",
     Callback=function(v) BF.AutoMirage=v end})
 SeaTab:CreateToggle({Name="Auto Kitsune Island", CurrentValue=BF.AutoKitsune, Flag="AKit",
     Callback=function(v) BF.AutoKitsune=v end})
+SeaTab:CreateToggle({Name="Auto Prehistoric Island", CurrentValue=BF.AutoPrehistoric, Flag="APre",
+    Callback=function(v) BF.AutoPrehistoric=v end})
 SeaTab:CreateToggle({Name="Auto Leviathan", CurrentValue=BF.AutoLeviathan, Flag="ALev",
     Callback=function(v) BF.AutoLeviathan=v end})
 SeaTab:CreateSection("Special Bosses & Puzzles")
@@ -2167,6 +2281,58 @@ end})
 FruitTab:CreateSlider({Name="Sniper Range", Range={500,5000}, Increment=50, CurrentValue=BF.SniperRange, Flag="SR",
     Callback=function(v) BF.SniperRange=v end})
 
+local function sendWebhook(title, desc)
+    if not BF.WebhookURL or BF.WebhookURL == "" then return end
+    local reqFn = request or http_request or (http and http.request)
+    if not reqFn then return end
+    pcall(function()
+        reqFn({
+            Url = BF.WebhookURL,
+            Method = "POST",
+            Headers = {["Content-Type"] = "application/json"},
+            Body = HttpService:JSONEncode({
+                embeds = {{
+                    title = title,
+                    description = desc,
+                    color = 10181046
+                }}
+            })
+        })
+    end)
+end
+
+local function applyWhiteScreen()
+    pcall(function()
+        RunService:Set3dRenderingEnabled(not BF.WhiteScreen)
+    end)
+end
+
+local function ultraFPSBoost()
+    superLagFix()
+    for _, v in ipairs(workspace:GetDescendants()) do
+        if v:IsA("Decal") or v:IsA("Texture") then
+            v.Transparency = 1
+        elseif v:IsA("BasePart") then
+            v.Material = Enum.Material.SmoothPlastic
+            v.Reflectance = 0
+        end
+    end
+end
+
+-- Auto Rejoin on disconnect prompt
+pcall(function()
+    local promptGui = CoreGui:FindFirstChild("RobloxPromptGui")
+    local overlay = promptGui and promptGui:FindFirstChild("promptOverlay")
+    if overlay then
+        overlay.ChildAdded:Connect(function(child)
+            if BF.AutoRejoin and child.Name == "ErrorPrompt" then
+                task.wait(1.5)
+                TeleportService:TeleportToPlaceInstance(PlaceId, game.JobId, player)
+            end
+        end)
+    end
+end)
+
 -- Misc
 local StatusPara = MiscTab:CreateParagraph({Title = "Player Status", Content = "Loading..."})
 MiscTab:CreateToggle({Name="Auto Stats", CurrentValue=BF.AutoStats, Flag="AS",
@@ -2186,6 +2352,18 @@ MiscTab:CreateButton({Name="Redeem All Codes", Callback=function()
 end})
 MiscTab:CreateToggle({Name="Super Lag Fix", CurrentValue=BF.SuperLagFix, Flag="LF",
     Callback=function(v) BF.SuperLagFix=v; if v then superLagFix() end end})
+MiscTab:CreateButton({Name="Ultra FPS Boost (Clear Textures)", Callback=ultraFPSBoost})
+MiscTab:CreateToggle({Name="White Screen (AFK 0% GPU)", CurrentValue=BF.WhiteScreen, Flag="WScr",
+    Callback=function(v) BF.WhiteScreen=v; applyWhiteScreen() end})
+MiscTab:CreateToggle({Name="Auto Rejoin on Disconnect", CurrentValue=BF.AutoRejoin, Flag="ARJ",
+    Callback=function(v) BF.AutoRejoin=v end})
+MiscTab:CreateInput({Name="Discord Webhook URL", PlaceholderText="https://discord.com/api/webhooks/...",
+    RemoveTextAfterFocusLost=false, Callback=function(t) BF.WebhookURL=t end})
+MiscTab:CreateToggle({Name="Auto Webhook Notify", CurrentValue=BF.AutoWebhook, Flag="AWH",
+    Callback=function(v) BF.AutoWebhook=v end})
+MiscTab:CreateButton({Name="Test Webhook", Callback=function()
+    sendWebhook("Blox Fruits Ultimate v5", "Webhook connected! (" .. CurrentSeaName .. ")")
+end})
 MiscTab:CreateToggle({Name="Fullbright", CurrentValue=BF.Fullbright, Flag="FB",
     Callback=function(v) BF.Fullbright=v; applyFullbright() end})
 MiscTab:CreateToggle({Name="Anti-Cheat Soft", CurrentValue=BF.AntiCheatSoft, Flag="ACSoft",
@@ -2279,7 +2457,8 @@ end)
 task.spawn(function()
     while true do
         pcall(function()
-            local anyFarm = BF.AutoFarm or BF.AutoBoss or BF.AutoSeaBeast
+            local anyFarm = BF.AutoFarm or BF.AutoFarmNearest or BF.AutoFarmBone
+                or BF.AutoBoss or BF.AutoSeaBeast
                 or BF.AutoMaterial or BF.AutoRaid or BF.AutoTrial or BF.AutoMastery
                 or BF.AutoSeaEvents or BF.AutoCakePrince or BF.AutoRipIndra
                 or BF.AutoEliteHunter or BF.AutoSaber or BF.AutoBounty or BF.AutoLeviathan
@@ -2290,6 +2469,8 @@ task.spawn(function()
             end
 
             if BF.AutoFarm and BF.FarmMode == "Level" then stepFarmLevel() end
+            if BF.AutoFarmNearest then stepFarmNearest() end
+            if BF.AutoFarmBone then stepFarmBone() end
             if BF.AutoBoss then stepFarmBoss() end
             if BF.AutoSeaBeast then stepFarmSeaBeast() end
             if BF.AutoMaterial then stepFarmMaterial() end
@@ -2319,7 +2500,8 @@ end)
 -- Dedicated Fast Attack loop (independent of tween/quest yields)
 task.spawn(function()
     while true do
-        if BF.FastAttack and (BF.AutoFarm or BF.AutoBoss or BF.AutoSeaBeast or BF.AutoMaterial
+        if BF.FastAttack and (BF.AutoFarm or BF.AutoFarmNearest or BF.AutoFarmBone
+            or BF.AutoBoss or BF.AutoSeaBeast or BF.AutoMaterial
             or BF.AutoRaid or BF.AutoTrial or BF.AutoMastery or BF.AutoSeaEvents
             or BF.AutoCakePrince or BF.AutoRipIndra or BF.AutoEliteHunter
             or BF.AutoSaber or BF.AutoBounty or BF.AutoLeviathan or BF.AutoKillAura) then
