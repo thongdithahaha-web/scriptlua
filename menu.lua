@@ -121,7 +121,7 @@ local defaults = {
     -- Farm
     AutoFarm = false, FarmMode = "Level", SelectWeapon = "Melee",
     AutoQuest = true, BringMob = true, SuperBringMob = true, BringRadius = 600, BringAllMobs = false,
-    FastAttack = true, AttackDelay = 0.08, FarmHeight = 18,
+    FastAttack = true, AttackDelay = 0.03, FarmHeight = 18,
     AutoChest = false, AutoChestHop = false, ChestRadius = 800, ChestDelay = 0.35,
     -- Boss / Sea / Mat
     AutoBoss = false, SelectedBoss = "Nearest", AutoBossHop = false,
@@ -778,10 +778,35 @@ local NetFolder = RS:FindFirstChild("Modules") and RS.Modules:FindFirstChild("Ne
 local RegAttack = NetFolder and NetFolder:FindFirstChild("RE/RegisterAttack")
 local RegHit    = NetFolder and NetFolder:FindFirstChild("RE/RegisterHit")
 
+local cfModule = nil
+local function unlockCombatFramework()
+    pcall(function()
+        if not cfModule then
+            local ps = player:FindFirstChild("PlayerScripts")
+            local cf = ps and ps:FindFirstChild("CombatFramework")
+            if cf then cfModule = require(cf) end
+        end
+        if cfModule and getupvalues then
+            local up = getupvalues(cfModule)
+            local active = up and up[2]
+            if type(active) == "table" and active.activeController then
+                local ac = active.activeController
+                ac.timeToNextAttack = 0
+                ac.hitboxMagnitude = 65
+                ac.attacking = false
+                ac.blocking = false
+                if ac.increment then ac.increment = 4 end
+            end
+        end
+    end)
+end
+
 local function fastAttack()
     if not BF.FastAttack then return end
-    if tick() - lastAttack < 0.06 then return end
+    local minDelay = math.max(BF.AttackDelay or 0.03, 0.01)
+    if tick() - lastAttack < minDelay then return end
     lastAttack = tick()
+    unlockCombatFramework()
     pcall(function()
         local char = getChar()
         local hrp = getHRP()
@@ -795,17 +820,17 @@ local function fastAttack()
             if enemies then
                 for _, mob in ipairs(enemies:GetChildren()) do
                     local hum = mob:FindFirstChildOfClass("Humanoid")
-                    local mhrp = mob:FindFirstChild("HumanoidRootPart")
+                    local mhrp = mob:FindFirstChild("Head") or mob:FindFirstChild("HumanoidRootPart")
                     if hum and hum.Health > 0 and mhrp and (hrp.Position - mhrp.Position).Magnitude < 65 then
                         if not firstPart then firstPart = mhrp end
                         table.insert(hits, {mob, mhrp})
+                        if #hits >= 12 then break end
                     end
                 end
             end
             if firstPart then
                 RegAttack:FireServer(0)
                 RegHit:FireServer(firstPart, hits)
-                return
             end
         end
 
@@ -1899,7 +1924,7 @@ FarmTab:CreateDropdown({Name="Mastery Finish Weapon", Options={"Blox Fruit","Gun
     CurrentOption={BF.MasteryWeapon}, Flag="MWep", Callback=function(v) BF.MasteryWeapon=unwrapDropdown(v) end})
 FarmTab:CreateDropdown({Name="Weapon", Options={"Melee","Sword","Blox Fruit","Gun"},
     CurrentOption={BF.SelectWeapon}, Flag="Wep", Callback=function(v) BF.SelectWeapon=unwrapDropdown(v) end})
-FarmTab:CreateSlider({Name="Attack Delay", Range={0.04,0.25}, Increment=0.01,
+FarmTab:CreateSlider({Name="Attack Delay", Range={0.01,0.25}, Increment=0.01,
     CurrentValue=BF.AttackDelay, Flag="AD", Callback=function(v) BF.AttackDelay=v end})
 FarmTab:CreateSlider({Name="Farm Height (Above Head)", Range={6,40}, Increment=1,
     CurrentValue=BF.FarmHeight, Flag="FH", Callback=function(v) BF.FarmHeight=v end})
@@ -2287,7 +2312,20 @@ task.spawn(function()
             if BF.AutoFarmKen then stepAutoFarmKen() end
             autoKillAura()
         end)
-        task.wait(BF.AttackDelay)
+        task.wait(math.max(BF.AttackDelay or 0.03, 0.02))
+    end
+end)
+
+-- Dedicated Fast Attack loop (independent of tween/quest yields)
+task.spawn(function()
+    while true do
+        if BF.FastAttack and (BF.AutoFarm or BF.AutoBoss or BF.AutoSeaBeast or BF.AutoMaterial
+            or BF.AutoRaid or BF.AutoTrial or BF.AutoMastery or BF.AutoSeaEvents
+            or BF.AutoCakePrince or BF.AutoRipIndra or BF.AutoEliteHunter
+            or BF.AutoSaber or BF.AutoBounty or BF.AutoLeviathan or BF.AutoKillAura) then
+            pcall(fastAttack)
+        end
+        task.wait(math.max(BF.AttackDelay or 0.03, 0.01))
     end
 end)
 
