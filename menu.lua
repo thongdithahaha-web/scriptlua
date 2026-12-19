@@ -1,85 +1,17 @@
 -- =====================================================================
--- Blox Fruits Ultimate v5 (Rayfield) — FIXED & EXPANDED
--- Fixes:
---   1. ESP Line/Box parented to ScreenGui (was Folder -> invisible) + RenderStepped + cleanup
---   2. Non-blocking task loops (fixes Farm/Chest/Mastery/Race/Awaken blocking each other)
---   3. Nil-safe getHRP()/getHum() on respawn + CharacterAdded speed/jump restore
---   4. Rayfield Dropdown table/string handling + TP Player dropdown (no broken b:Destroy())
---   5. Gun weapon equip + already-equipped check + VirtualInputManager skill keys (Z/X/C/V)
---   6. Anti-fall BodyVelocity during Tween + Noclip restore on toggle off
---   7. Throttled Chest cache & Enemies-only Raid/Trial targeting (no workspace:GetDescendants lag)
---   8. Aimbot mousemoverel guard + Z>0 viewport check + cleanup on re-exec
--- Added:
---   - Sea 1 / Sea 2 / Sea 3 detection & Sea Travel buttons
---   - Accurate Sea 1/2/3 QuestData (1 - 2550+) & BossList
---   - Auto Buy tab/toggles (Buso, Ken, Geppo, Soru, Random Fruit)
---   - Redeem All Codes, Walk on Water, Fullbright, Server Hop Low / Rejoin
+-- lkimlam hub (Built-in Redz-Style UI — Zero HTTP, Anti-Misclick)
 -- =====================================================================
-
 repeat task.wait() until game:IsLoaded() and game:GetService("Players").LocalPlayer
 
--- Cleanup previous execution instances (Delta / gethui compatible)
 local CoreGui = game:GetService("CoreGui")
 local GuiParent = (gethui and gethui()) or CoreGui
 for _, container in ipairs({GuiParent, CoreGui}) do
-    for _, guiName in ipairs({"BF_ESP", "BF_ESP_2D", "BF_FOV", "BF_EYE"}) do
+    for _, guiName in ipairs({"lkimlam_hub", "lkimlam_notify", "BF_ESP", "BF_ESP_2D", "BF_FOV", "BF_EYE"}) do
         pcall(function()
             local old = container:FindFirstChild(guiName)
             if old then old:Destroy() end
         end)
     end
-end
-
--- Load Rayfield (multi-mirror + request fallback for Delta)
-local function httpGetSafe(url)
-    local ok, res = pcall(function() return game:HttpGet(url, true) end)
-    if ok and type(res) == "string" and #res > 100 then return res end
-    local reqFn = request or http_request or (http and http.request)
-    if reqFn then
-        local ok2, resp = pcall(function() return reqFn({Url = url, Method = "GET"}) end)
-        if ok2 and type(resp) == "table" and type(resp.Body) == "string" and #resp.Body > 100 then
-            return resp.Body
-        end
-    end
-    return nil, tostring(res)
-end
-
-local rayfieldUrls = {
-    "https://raw.githubusercontent.com/SiriusSoftwareLtd/Rayfield/main/source.lua",
-    "https://cdn.jsdelivr.net/gh/SiriusSoftwareLtd/Rayfield@main/source.lua",
-    "https://sirius.menu/rayfield",
-    "https://raw.githubusercontent.com/shlexware/Rayfield/main/source",
-    "https://cdn.jsdelivr.net/gh/shlexware/Rayfield@main/source.lua",
-}
-
-local Rayfield, lastRFError = nil, "Unknown error"
-for _, url in ipairs(rayfieldUrls) do
-    local body, fetchErr = httpGetSafe(url)
-    if body then
-        local fn, compErr = loadstring(body)
-        if fn then
-            local ok, lib = pcall(fn)
-            if ok and lib then
-                Rayfield = lib
-                break
-            else
-                lastRFError = "Exec err: " .. tostring(lib)
-            end
-        else
-            lastRFError = "Compile err: " .. tostring(compErr)
-        end
-    else
-        lastRFError = "HTTP err: " .. tostring(fetchErr)
-    end
-end
-
-if not Rayfield then
-    warn("[BF Ultimate v5] Rayfield load failed: " .. lastRFError)
-    return game:GetService("StarterGui"):SetCore("SendNotification", {
-        Title = "Rayfield Error",
-        Text = lastRFError:sub(1, 120),
-        Duration = 8
-    })
 end
 
 local Players          = game:GetService("Players")
@@ -95,6 +27,467 @@ local HttpService      = game:GetService("HttpService")
 
 local player = Players.LocalPlayer
 local mouse  = player:GetMouse()
+
+-- Built-in Redz-Style UI Library (lkimlam hub)
+local Rayfield = {}
+do
+    local notifyGui = Instance.new("ScreenGui")
+    notifyGui.Name = "lkimlam_notify"
+    notifyGui.ResetOnSpawn = false
+    notifyGui.IgnoreGuiInset = true
+    notifyGui.DisplayOrder = 2147483645
+    notifyGui.Parent = GuiParent
+
+    local notifyHolder = Instance.new("Frame")
+    notifyHolder.Size = UDim2.new(0, 280, 1, -20)
+    notifyHolder.Position = UDim2.new(1, -295, 0, 10)
+    notifyHolder.BackgroundTransparency = 1
+    notifyHolder.Parent = notifyGui
+
+    local nList = Instance.new("UIListLayout")
+    nList.VerticalAlignment = Enum.VerticalAlignment.Bottom
+    nList.Padding = UDim.new(0, 6)
+    nList.Parent = notifyHolder
+
+    function Rayfield:Notify(opts)
+        opts = opts or {}
+        local f = Instance.new("Frame")
+        f.Size = UDim2.new(1, 0, 0, 56)
+        f.BackgroundColor3 = Color3.fromRGB(20, 20, 28)
+        f.BorderSizePixel = 0
+        f.Parent = notifyHolder
+        Instance.new("UICorner", f).CornerRadius = UDim.new(0, 8)
+        local st = Instance.new("UIStroke", f)
+        st.Color = Color3.fromRGB(220, 45, 70)
+        st.Thickness = 1.2
+
+        local t = Instance.new("TextLabel", f)
+        t.Size = UDim2.new(1, -16, 0, 20)
+        t.Position = UDim2.new(0, 8, 0, 5)
+        t.BackgroundTransparency = 1
+        t.Font = Enum.Font.GothamBold
+        t.TextSize = 13
+        t.TextXAlignment = Enum.TextXAlignment.Left
+        t.TextColor3 = Color3.fromRGB(235, 70, 90)
+        t.Text = tostring(opts.Title or "lkimlam hub")
+
+        local c = Instance.new("TextLabel", f)
+        c.Size = UDim2.new(1, -16, 0, 26)
+        c.Position = UDim2.new(0, 8, 0, 24)
+        c.BackgroundTransparency = 1
+        c.Font = Enum.Font.Gotham
+        c.TextSize = 11
+        c.TextWrapped = true
+        c.TextXAlignment = Enum.TextXAlignment.Left
+        c.TextColor3 = Color3.fromRGB(230, 230, 240)
+        c.Text = tostring(opts.Content or "")
+
+        task.delay(opts.Duration or 4, function()
+            if f and f.Parent then f:Destroy() end
+        end)
+    end
+
+    function Rayfield:CreateWindow(winOpts)
+        winOpts = winOpts or {}
+        local sg = Instance.new("ScreenGui")
+        sg.Name = "lkimlam_hub"
+        sg.ResetOnSpawn = false
+        sg.IgnoreGuiInset = true
+        sg.DisplayOrder = 2147483600
+        sg.Parent = GuiParent
+
+        local vp = workspace.CurrentCamera and workspace.CurrentCamera.ViewportSize or Vector2.new(1280, 720)
+        local w = math.min(560, vp.X - 30)
+        local h = math.min(370, vp.Y - 40)
+
+        local main = Instance.new("Frame")
+        main.Name = "Main"
+        main.Size = UDim2.new(0, w, 0, h)
+        main.Position = UDim2.new(0.5, -w / 2, 0.5, -h / 2)
+        main.BackgroundColor3 = Color3.fromRGB(16, 16, 22)
+        main.BorderSizePixel = 0
+        main.ClipsDescendants = true
+        main.Parent = sg
+        Instance.new("UICorner", main).CornerRadius = UDim.new(0, 10)
+        local mStroke = Instance.new("UIStroke", main)
+        mStroke.Color = Color3.fromRGB(220, 45, 70)
+        mStroke.Thickness = 1.5
+
+        -- Topbar
+        local top = Instance.new("Frame", main)
+        top.Size = UDim2.new(1, 0, 0, 38)
+        top.BackgroundColor3 = Color3.fromRGB(22, 22, 30)
+        top.BorderSizePixel = 0
+
+        local title = Instance.new("TextLabel", top)
+        title.Size = UDim2.new(1, -90, 1, 0)
+        title.Position = UDim2.new(0, 14, 0, 0)
+        title.BackgroundTransparency = 1
+        title.Font = Enum.Font.GothamBold
+        title.TextSize = 15
+        title.TextXAlignment = Enum.TextXAlignment.Left
+        title.TextColor3 = Color3.fromRGB(245, 245, 250)
+        title.Text = tostring(winOpts.Name or "lkimlam hub")
+
+        local accentLine = Instance.new("Frame", top)
+        accentLine.Size = UDim2.new(1, 0, 0, 2)
+        accentLine.Position = UDim2.new(0, 0, 1, -2)
+        accentLine.BackgroundColor3 = Color3.fromRGB(220, 45, 70)
+        accentLine.BorderSizePixel = 0
+
+        local minBtn = Instance.new("TextButton", top)
+        minBtn.Size = UDim2.new(0, 32, 0, 26)
+        minBtn.Position = UDim2.new(1, -72, 0.5, -13)
+        minBtn.BackgroundColor3 = Color3.fromRGB(36, 36, 48)
+        minBtn.Text = "-"
+        minBtn.Font = Enum.Font.GothamBold
+        minBtn.TextSize = 16
+        minBtn.TextColor3 = Color3.fromRGB(240, 240, 245)
+        Instance.new("UICorner", minBtn).CornerRadius = UDim.new(0, 6)
+
+        local closeBtn = Instance.new("TextButton", top)
+        closeBtn.Size = UDim2.new(0, 32, 0, 26)
+        closeBtn.Position = UDim2.new(1, -36, 0.5, -13)
+        closeBtn.BackgroundColor3 = Color3.fromRGB(190, 40, 60)
+        closeBtn.Text = "X"
+        closeBtn.Font = Enum.Font.GothamBold
+        closeBtn.TextSize = 13
+        closeBtn.TextColor3 = Color3.fromRGB(255, 255, 255)
+        Instance.new("UICorner", closeBtn).CornerRadius = UDim.new(0, 6)
+
+        local minimized = false
+        minBtn.MouseButton1Click:Connect(function()
+            minimized = not minimized
+            main.Size = minimized and UDim2.new(0, w, 0, 38) or UDim2.new(0, w, 0, h)
+        end)
+        closeBtn.MouseButton1Click:Connect(function()
+            sg.Enabled = false
+        end)
+
+        -- Drag main window
+        local dragging, dragStart, startPos = false, nil, nil
+        top.InputBegan:Connect(function(i)
+            if i.UserInputType == Enum.UserInputType.MouseButton1 or i.UserInputType == Enum.UserInputType.Touch then
+                dragging = true; dragStart = i.Position; startPos = main.Position
+                i.Changed:Connect(function()
+                    if i.UserInputState == Enum.UserInputState.End then dragging = false end
+                end)
+            end
+        end)
+        UIS.InputChanged:Connect(function(i)
+            if dragging and (i.UserInputType == Enum.UserInputType.MouseMovement or i.UserInputType == Enum.UserInputType.Touch) then
+                local d = i.Position - dragStart
+                main.Position = UDim2.new(startPos.X.Scale, startPos.X.Offset + d.X, startPos.Y.Scale, startPos.Y.Offset + d.Y)
+            end
+        end)
+
+        -- Left Sidebar
+        local sidebar = Instance.new("ScrollingFrame", main)
+        sidebar.Size = UDim2.new(0, 145, 1, -44)
+        sidebar.Position = UDim2.new(0, 6, 0, 42)
+        sidebar.BackgroundColor3 = Color3.fromRGB(22, 22, 30)
+        sidebar.BorderSizePixel = 0
+        sidebar.ScrollBarThickness = 3
+        sidebar.AutomaticCanvasSize = Enum.AutomaticSize.Y
+        sidebar.CanvasSize = UDim2.new(0, 0, 0, 0)
+        Instance.new("UICorner", sidebar).CornerRadius = UDim.new(0, 8)
+        local sbPad = Instance.new("UIPadding", sidebar)
+        sbPad.PaddingTop = UDim.new(0, 6); sbPad.PaddingBottom = UDim.new(0, 6)
+        sbPad.PaddingLeft = UDim.new(0, 6); sbPad.PaddingRight = UDim.new(0, 6)
+        local sbList = Instance.new("UIListLayout", sidebar)
+        sbList.Padding = UDim.new(0, 5)
+
+        -- Content Area
+        local contentHolder = Instance.new("Frame", main)
+        contentHolder.Size = UDim2.new(1, -162, 1, -44)
+        contentHolder.Position = UDim2.new(0, 156, 0, 42)
+        contentHolder.BackgroundTransparency = 1
+
+        local tabs = {}
+        local WinObj = {}
+
+        function WinObj:CreateTab(tabName)
+            local tabBtn = Instance.new("TextButton", sidebar)
+            tabBtn.Size = UDim2.new(1, 0, 0, 32)
+            tabBtn.BackgroundColor3 = Color3.fromRGB(30, 30, 40)
+            tabBtn.Text = tostring(tabName)
+            tabBtn.Font = Enum.Font.GothamSemibold
+            tabBtn.TextSize = 12
+            tabBtn.TextColor3 = Color3.fromRGB(200, 200, 215)
+            tabBtn.AutoButtonColor = false
+            Instance.new("UICorner", tabBtn).CornerRadius = UDim.new(0, 6)
+
+            local page = Instance.new("ScrollingFrame", contentHolder)
+            page.Size = UDim2.new(1, 0, 1, 0)
+            page.BackgroundTransparency = 1
+            page.BorderSizePixel = 0
+            page.ScrollBarThickness = 4
+            page.AutomaticCanvasSize = Enum.AutomaticSize.Y
+            page.CanvasSize = UDim2.new(0, 0, 0, 0)
+            page.Visible = (#tabs == 0)
+
+            local pPad = Instance.new("UIPadding", page)
+            pPad.PaddingRight = UDim.new(0, 6); pPad.PaddingBottom = UDim.new(0, 8)
+            local pList = Instance.new("UIListLayout", page)
+            pList.Padding = UDim.new(0, 6)
+
+            local function activate()
+                for _, t in ipairs(tabs) do
+                    t.Page.Visible = false
+                    t.Btn.BackgroundColor3 = Color3.fromRGB(30, 30, 40)
+                    t.Btn.TextColor3 = Color3.fromRGB(200, 200, 215)
+                end
+                page.Visible = true
+                tabBtn.BackgroundColor3 = Color3.fromRGB(220, 45, 70)
+                tabBtn.TextColor3 = Color3.fromRGB(255, 255, 255)
+            end
+            if #tabs == 0 then
+                tabBtn.BackgroundColor3 = Color3.fromRGB(220, 45, 70)
+                tabBtn.TextColor3 = Color3.fromRGB(255, 255, 255)
+            end
+            tabBtn.MouseButton1Click:Connect(activate)
+            table.insert(tabs, {Btn = tabBtn, Page = page})
+
+            local TabObj = {}
+
+            function TabObj:CreateSection(secName)
+                local lbl = Instance.new("TextLabel", page)
+                lbl.Size = UDim2.new(1, 0, 0, 24)
+                lbl.BackgroundTransparency = 1
+                lbl.Font = Enum.Font.GothamBold
+                lbl.TextSize = 12
+                lbl.TextXAlignment = Enum.TextXAlignment.Left
+                lbl.TextColor3 = Color3.fromRGB(235, 75, 95)
+                lbl.Text = "  " .. tostring(secName)
+                return lbl
+            end
+
+            function TabObj:CreateParagraph(opts)
+                opts = opts or {}
+                local card = Instance.new("Frame", page)
+                card.Size = UDim2.new(1, 0, 0, 52)
+                card.BackgroundColor3 = Color3.fromRGB(24, 24, 34)
+                Instance.new("UICorner", card).CornerRadius = UDim.new(0, 7)
+                local t = Instance.new("TextLabel", card)
+                t.Size = UDim2.new(1, -16, 0, 18); t.Position = UDim2.new(0, 8, 0, 5)
+                t.BackgroundTransparency = 1; t.Font = Enum.Font.GothamBold; t.TextSize = 12
+                t.TextXAlignment = Enum.TextXAlignment.Left; t.TextColor3 = Color3.fromRGB(240, 240, 245)
+                t.Text = tostring(opts.Title or "")
+                local c = Instance.new("TextLabel", card)
+                c.Size = UDim2.new(1, -16, 0, 24); c.Position = UDim2.new(0, 8, 0, 23)
+                c.BackgroundTransparency = 1; c.Font = Enum.Font.Gotham; c.TextSize = 11
+                c.TextWrapped = true; c.TextXAlignment = Enum.TextXAlignment.Left; c.TextColor3 = Color3.fromRGB(190, 190, 205)
+                c.Text = tostring(opts.Content or "")
+                local obj = {}
+                function obj:Set(newOpts)
+                    if newOpts.Title then t.Text = tostring(newOpts.Title) end
+                    if newOpts.Content then c.Text = tostring(newOpts.Content) end
+                end
+                return obj
+            end
+
+            function TabObj:CreateButton(opts)
+                opts = opts or {}
+                local btn = Instance.new("TextButton", page)
+                btn.Size = UDim2.new(1, 0, 0, 36)
+                btn.BackgroundColor3 = Color3.fromRGB(28, 28, 38)
+                btn.Text = "  " .. tostring(opts.Name or "Button")
+                btn.Font = Enum.Font.GothamSemibold
+                btn.TextSize = 12
+                btn.TextXAlignment = Enum.TextXAlignment.Left
+                btn.TextColor3 = Color3.fromRGB(235, 235, 245)
+                btn.AutoButtonColor = false
+                Instance.new("UICorner", btn).CornerRadius = UDim.new(0, 7)
+                local st = Instance.new("UIStroke", btn); st.Color = Color3.fromRGB(45, 45, 60); st.Thickness = 1
+                btn.MouseButton1Click:Connect(function()
+                    if opts.Callback then task.spawn(opts.Callback) end
+                end)
+                return btn
+            end
+
+            function TabObj:CreateToggle(opts)
+                opts = opts or {}
+                local state = opts.CurrentValue == true
+                local btn = Instance.new("TextButton", page)
+                btn.Size = UDim2.new(1, 0, 0, 38)
+                btn.BackgroundColor3 = Color3.fromRGB(26, 26, 36)
+                btn.Text = ""
+                btn.AutoButtonColor = false
+                Instance.new("UICorner", btn).CornerRadius = UDim.new(0, 7)
+
+                local lbl = Instance.new("TextLabel", btn)
+                lbl.Size = UDim2.new(1, -68, 1, 0); lbl.Position = UDim2.new(0, 10, 0, 0)
+                lbl.BackgroundTransparency = 1; lbl.Font = Enum.Font.GothamSemibold; lbl.TextSize = 12
+                lbl.TextXAlignment = Enum.TextXAlignment.Left; lbl.TextColor3 = Color3.fromRGB(235, 235, 245)
+                lbl.Text = tostring(opts.Name or "Toggle")
+
+                local pill = Instance.new("Frame", btn)
+                pill.Size = UDim2.new(0, 44, 0, 22); pill.Position = UDim2.new(1, -54, 0.5, -11)
+                pill.BackgroundColor3 = state and Color3.fromRGB(220, 45, 70) or Color3.fromRGB(55, 55, 70)
+                Instance.new("UICorner", pill).CornerRadius = UDim.new(1, 0)
+
+                local pTxt = Instance.new("TextLabel", pill)
+                pTxt.Size = UDim2.new(1, 0, 1, 0); pTxt.BackgroundTransparency = 1
+                pTxt.Font = Enum.Font.GothamBold; pTxt.TextSize = 10
+                pTxt.TextColor3 = Color3.fromRGB(255, 255, 255)
+                pTxt.Text = state and "ON" or "OFF"
+
+                btn.MouseButton1Click:Connect(function()
+                    state = not state
+                    pill.BackgroundColor3 = state and Color3.fromRGB(220, 45, 70) or Color3.fromRGB(55, 55, 70)
+                    pTxt.Text = state and "ON" or "OFF"
+                    if opts.Callback then task.spawn(opts.Callback, state) end
+                end)
+                return btn
+            end
+
+            function TabObj:CreateSlider(opts)
+                opts = opts or {}
+                local minV = (opts.Range and opts.Range[1]) or 0
+                local maxV = (opts.Range and opts.Range[2]) or 100
+                local inc  = opts.Increment or 1
+                local val  = math.clamp(opts.CurrentValue or minV, minV, maxV)
+
+                local card = Instance.new("Frame", page)
+                card.Size = UDim2.new(1, 0, 0, 48)
+                card.BackgroundColor3 = Color3.fromRGB(26, 26, 36)
+                Instance.new("UICorner", card).CornerRadius = UDim.new(0, 7)
+
+                local lbl = Instance.new("TextLabel", card)
+                lbl.Size = UDim2.new(1, -20, 0, 20); lbl.Position = UDim2.new(0, 10, 0, 4)
+                lbl.BackgroundTransparency = 1; lbl.Font = Enum.Font.GothamSemibold; lbl.TextSize = 12
+                lbl.TextXAlignment = Enum.TextXAlignment.Left; lbl.TextColor3 = Color3.fromRGB(235, 235, 245)
+                lbl.Text = tostring(opts.Name or "Slider") .. ": " .. tostring(val)
+
+                local bar = Instance.new("TextButton", card)
+                bar.Size = UDim2.new(1, -20, 0, 12); bar.Position = UDim2.new(0, 10, 0, 28)
+                bar.BackgroundColor3 = Color3.fromRGB(45, 45, 60); bar.Text = ""; bar.AutoButtonColor = false
+                Instance.new("UICorner", bar).CornerRadius = UDim.new(1, 0)
+
+                local fill = Instance.new("Frame", bar)
+                fill.Size = UDim2.new((val - minV) / math.max(maxV - minV, 0.001), 0, 1, 0)
+                fill.BackgroundColor3 = Color3.fromRGB(220, 45, 70)
+                Instance.new("UICorner", fill).CornerRadius = UDim.new(1, 0)
+
+                local function setFromX(x)
+                    local rel = math.clamp((x - bar.AbsolutePosition.X) / math.max(bar.AbsoluteSize.X, 1), 0, 1)
+                    local raw = minV + (maxV - minV) * rel
+                    val = math.clamp(math.floor(raw / inc + 0.5) * inc, minV, maxV)
+                    val = math.floor(val * 100 + 0.5) / 100
+                    fill.Size = UDim2.new((val - minV) / math.max(maxV - minV, 0.001), 0, 1, 0)
+                    lbl.Text = tostring(opts.Name or "Slider") .. ": " .. tostring(val)
+                    if opts.Callback then task.spawn(opts.Callback, val) end
+                end
+
+                local sDrag = false
+                bar.InputBegan:Connect(function(i)
+                    if i.UserInputType == Enum.UserInputType.MouseButton1 or i.UserInputType == Enum.UserInputType.Touch then
+                        sDrag = true; setFromX(i.Position.X)
+                        i.Changed:Connect(function()
+                            if i.UserInputState == Enum.UserInputState.End then sDrag = false end
+                        end)
+                    end
+                end)
+                UIS.InputChanged:Connect(function(i)
+                    if sDrag and (i.UserInputType == Enum.UserInputType.MouseMovement or i.UserInputType == Enum.UserInputType.Touch) then
+                        setFromX(i.Position.X)
+                    end
+                end)
+                return card
+            end
+
+            function TabObj:CreateDropdown(opts)
+                opts = opts or {}
+                local options = opts.Options or {}
+                local cur = (type(opts.CurrentOption) == "table" and opts.CurrentOption[1]) or opts.CurrentOption or options[1] or ""
+                local open = false
+
+                local holder = Instance.new("Frame", page)
+                holder.Size = UDim2.new(1, 0, 0, 38)
+                holder.BackgroundColor3 = Color3.fromRGB(26, 26, 36)
+                holder.ClipsDescendants = true
+                Instance.new("UICorner", holder).CornerRadius = UDim.new(0, 7)
+
+                local head = Instance.new("TextButton", holder)
+                head.Size = UDim2.new(1, 0, 0, 38)
+                head.BackgroundTransparency = 1
+                head.Font = Enum.Font.GothamSemibold; head.TextSize = 12
+                head.TextXAlignment = Enum.TextXAlignment.Left
+                head.TextColor3 = Color3.fromRGB(235, 235, 245)
+                head.Text = "  " .. tostring(opts.Name or "Select") .. ": " .. tostring(cur) .. "  ▼"
+
+                local listFrame = Instance.new("ScrollingFrame", holder)
+                listFrame.Size = UDim2.new(1, -12, 0, 120)
+                listFrame.Position = UDim2.new(0, 6, 0, 40)
+                listFrame.BackgroundColor3 = Color3.fromRGB(20, 20, 28)
+                listFrame.BorderSizePixel = 0
+                listFrame.ScrollBarThickness = 3
+                listFrame.AutomaticCanvasSize = Enum.AutomaticSize.Y
+                listFrame.CanvasSize = UDim2.new(0, 0, 0, 0)
+                Instance.new("UICorner", listFrame).CornerRadius = UDim.new(0, 6)
+                local lfLayout = Instance.new("UIListLayout", listFrame)
+                lfLayout.Padding = UDim.new(0, 3)
+
+                local function rebuild(newOpts)
+                    options = newOpts or options
+                    for _, ch in ipairs(listFrame:GetChildren()) do
+                        if ch:IsA("TextButton") then ch:Destroy() end
+                    end
+                    for _, opt in ipairs(options) do
+                        local ob = Instance.new("TextButton", listFrame)
+                        ob.Size = UDim2.new(1, 0, 0, 26)
+                        ob.BackgroundColor3 = Color3.fromRGB(32, 32, 44)
+                        ob.Font = Enum.Font.Gotham; ob.TextSize = 11
+                        ob.TextColor3 = Color3.fromRGB(230, 230, 240)
+                        ob.Text = tostring(opt)
+                        Instance.new("UICorner", ob).CornerRadius = UDim.new(0, 5)
+                        ob.MouseButton1Click:Connect(function()
+                            cur = opt
+                            open = false
+                            holder.Size = UDim2.new(1, 0, 0, 38)
+                            head.Text = "  " .. tostring(opts.Name or "Select") .. ": " .. tostring(cur) .. "  ▼"
+                            if opts.Callback then task.spawn(opts.Callback, cur) end
+                        end)
+                    end
+                end
+                rebuild(options)
+
+                head.MouseButton1Click:Connect(function()
+                    open = not open
+                    holder.Size = open and UDim2.new(1, 0, 0, 166) or UDim2.new(1, 0, 0, 38)
+                end)
+
+                local dObj = {}
+                function dObj:Refresh(newOpts)
+                    rebuild(newOpts)
+                end
+                return dObj
+            end
+
+            function TabObj:CreateInput(opts)
+                opts = opts or {}
+                local box = Instance.new("TextBox", page)
+                box.Size = UDim2.new(1, 0, 0, 36)
+                box.BackgroundColor3 = Color3.fromRGB(26, 26, 36)
+                box.PlaceholderText = tostring(opts.PlaceholderText or opts.Name or "")
+                box.Text = ""
+                box.Font = Enum.Font.Gotham; box.TextSize = 12
+                box.TextColor3 = Color3.fromRGB(240, 240, 245)
+                box.PlaceholderColor3 = Color3.fromRGB(130, 130, 150)
+                box.ClearTextOnFocus = false
+                Instance.new("UICorner", box).CornerRadius = UDim.new(0, 7)
+                box.FocusLost:Connect(function()
+                    if opts.Callback then task.spawn(opts.Callback, box.Text) end
+                end)
+                return box
+            end
+
+            return TabObj
+        end
+
+        return WinObj
+    end
+end
 
 local Remotes = RS:WaitForChild("Remotes")
 local CommF   = Remotes:WaitForChild("CommF_")
@@ -371,20 +764,95 @@ local function bringMobs(cf, targetName)
     end
 end
 
--- Noclip with restore
+-- Noclip (runs on Stepped BEFORE physics collision resolution so flying passes through all walls/water)
 local wasNoclip = false
 local function noclipStep()
     local c = player.Character
     if not c then return end
-    if isTweening or BF.Noclip or BF.AutoFarm or BF.AutoBoss or BF.AutoMaterial or BF.AutoMastery then
+    local active = isTweening or BF.Noclip or BF.AutoFarm or BF.AutoFarmNearest or BF.AutoFarmBone
+        or BF.AutoBoss or BF.AutoMaterial or BF.AutoMastery or BF.AutoRaid or BF.AutoTrial
+    if active then
         wasNoclip = true
         for _, p in ipairs(c:GetDescendants()) do
             if p:IsA("BasePart") then p.CanCollide = false end
+        end
+        if isTweening then
+            pcall(function()
+                local map = workspace:FindFirstChild("Map")
+                local water = map and map:FindFirstChild("WaterBase-Plane")
+                if water and water:IsA("BasePart") then water.CanCollide = false end
+            end)
         end
     elseif wasNoclip then
         wasNoclip = false
         local hrp = c:FindFirstChild("HumanoidRootPart")
         if hrp then hrp.CanCollide = true end
+        pcall(function()
+            local map = workspace:FindFirstChild("Map")
+            local water = map and map:FindFirstChild("WaterBase-Plane")
+            if water and water:IsA("BasePart") then water.CanCollide = true end
+        end)
+    end
+end
+
+-- Submerged Island Travel (Tiki Outpost Submarine Worker shortcut + underwater dive)
+local function getSubmergedCF()
+    local wo = workspace:FindFirstChild("_WorldOrigin")
+    local locs = wo and wo:FindFirstChild("Locations")
+    if locs then
+        for _, l in ipairs(locs:GetChildren()) do
+            if l.Name:lower():find("submerged") or (l:IsA("BasePart") and l.Position.Y < -200) then
+                return l.CFrame * CFrame.new(0, 30, 0)
+            end
+        end
+    end
+    local spawns = wo and wo:FindFirstChild("EnemySpawns")
+    if spawns then
+        for _, sp in ipairs(spawns:GetChildren()) do
+            if sp:IsA("BasePart") and sp.Position.Y < -200 then
+                return sp.CFrame * CFrame.new(0, 25, 0)
+            end
+        end
+    end
+    return CFrame.new(10800, -1800, 9500)
+end
+
+local function travelToSubmergedIsland()
+    local hrp = getHRP()
+    if not hrp then return end
+    if hrp.Position.Y < -200 then
+        tweenTo(getSubmergedCF(), BF.IslandFlySpeed)
+        return
+    end
+    -- Try direct Tiki Submarine Worker remote first
+    pcall(function()
+        local net = RS:FindFirstChild("Modules") and RS.Modules:FindFirstChild("Net")
+        local subRF = net and net:FindFirstChild("RF/SubmarineWorkerSpeak")
+        if subRF then subRF:InvokeServer("AskToGoToSubmergedIsland") end
+    end)
+    pcall(function() CommF:InvokeServer("TravelToSubmergedIsland") end)
+    task.wait(0.4)
+    hrp = getHRP()
+    if hrp and hrp.Position.Y > -200 then
+        -- Fly to Submarine Worker NPC at Tiki Outpost and interact
+        local npcs = workspace:FindFirstChild("NPCs")
+        local worker = npcs and npcs:FindFirstChild("Submarine Worker")
+        local targetCF = (worker and worker:FindFirstChild("HumanoidRootPart") and worker.HumanoidRootPart.CFrame)
+            or CFrame.new(-16270, 25, 1380)
+        tweenTo(targetCF * CFrame.new(0, 3, 4), BF.IslandFlySpeed)
+        pcall(function()
+            local net = RS:FindFirstChild("Modules") and RS.Modules:FindFirstChild("Net")
+            local subRF = net and net:FindFirstChild("RF/SubmarineWorkerSpeak")
+            if subRF then subRF:InvokeServer("AskToGoToSubmergedIsland") end
+            local pp = worker and worker:FindFirstChildWhichIsA("ProximityPrompt", true)
+            if pp and fireproximityprompt then fireproximityprompt(pp) end
+        end)
+        task.wait(0.5)
+        hrp = getHRP()
+        if hrp and hrp.Position.Y > -200 then
+            -- Dive directly underwater to Submerged Island
+            tweenTo(getSubmergedCF(), BF.IslandFlySpeed)
+        end
     end
 end
 
@@ -1114,6 +1582,10 @@ local function stepFarmLevel()
         fastAttack()
         autoSkill()
     elseif mobCF then
+        if mobCF.Position.Y < -200 and hrp.Position.Y > -200 then
+            travelToSubmergedIsland()
+            return
+        end
         local waitCF = mobCF * CFrame.new(0, BF.FarmHeight or 18, 0)
         if (hrp.Position - waitCF.Position).Magnitude > 35 then
             tweenTo(waitCF)
@@ -2102,11 +2574,7 @@ end
 -- GUI
 -- =====================================================================
 local Window = Rayfield:CreateWindow({
-    Name = "Blox Fruits | Ultimate v5 (" .. CurrentSeaName .. ")",
-    LoadingTitle = "Ultimate v5",
-    LoadingSubtitle = "Fixed + Expanded",
-    ConfigurationSaving = {Enabled = true, FolderName = "BFUltimate", FileName = "ConfigV5"},
-    KeySystem = false
+    Name = "lkimlam hub | " .. CurrentSeaName,
 })
 
 local FarmTab   = Window:CreateTab("Farm", 4483362458)
@@ -2300,6 +2768,7 @@ TPTab:CreateSection("Sea Travel")
 TPTab:CreateButton({Name="Travel to First Sea", Callback=function() pcall(function() CommF:InvokeServer("TravelMain") end) end})
 TPTab:CreateButton({Name="Travel to Second Sea", Callback=function() pcall(function() CommF:InvokeServer("TravelDressrosa") end) end})
 TPTab:CreateButton({Name="Travel to Third Sea", Callback=function() pcall(function() CommF:InvokeServer("TravelZou") end) end})
+TPTab:CreateButton({Name="Submerged Island (Tiki NPC / Dive)", Callback=function() task.spawn(travelToSubmergedIsland) end})
 
 TPTab:CreateSection("Teleport to Player")
 local selectedTPPlayer = ""
@@ -2547,9 +3016,9 @@ end)
 
 local function toggleMenuVisibility()
     for _, container in ipairs({GuiParent, CoreGui}) do
-        local rfGui = container:FindFirstChild("Rayfield")
-        if rfGui and rfGui:IsA("ScreenGui") then
-            rfGui.Enabled = not rfGui.Enabled
+        local hubGui = container:FindFirstChild("lkimlam_hub")
+        if hubGui and hubGui:IsA("ScreenGui") then
+            hubGui.Enabled = not hubGui.Enabled
             return
         end
     end
@@ -2655,9 +3124,12 @@ task.spawn(function()
     end
 end)
 
+RunService.Stepped:Connect(function()
+    pcall(noclipStep)
+end)
+
 RunService.RenderStepped:Connect(function()
     if BF.Aimbot then pcall(aimbotLoop) end
-    pcall(noclipStep)
     if BF.ObservationDodge then pcall(observationDodge) end
     if BF.SuperBringMob and ActiveBringCF then pcall(pullMobsNow, ActiveBringCF, ActiveBringName) end
     pcall(updateESP)
@@ -2710,9 +3182,9 @@ if BF.Fullbright then applyFullbright() end
 
 pcall(function()
     Rayfield:Notify({
-        Title = "Ultimate v5 Ready",
-        Content = CurrentSeaName .. " | All fixes & new features loaded!",
+        Title = "lkimlam hub Ready",
+        Content = CurrentSeaName .. " | Redz UI + Noclip Stepped + Submerged Island loaded!",
         Duration = 6
     })
 end)
-print("[BF Ultimate v5] Loaded for " .. CurrentSeaName)
+print("[lkimlam hub] Loaded for " .. CurrentSeaName)
