@@ -437,9 +437,14 @@ do
                 bar.InputBegan:Connect(function(i)
                     if uiLocked then return end
                     if i.UserInputType == Enum.UserInputType.MouseButton1 or i.UserInputType == Enum.UserInputType.Touch then
-                        sDrag = true; setFromX(i.Position.X)
+                        sDrag = true
+                        page.ScrollingEnabled = false
+                        setFromX(i.Position.X)
                         i.Changed:Connect(function()
-                            if i.UserInputState == Enum.UserInputState.End then sDrag = false end
+                            if i.UserInputState == Enum.UserInputState.End then
+                                sDrag = false
+                                page.ScrollingEnabled = true
+                            end
                         end)
                     end
                 end)
@@ -531,8 +536,11 @@ do
                 box.PlaceholderColor3 = Color3.fromRGB(130, 130, 150)
                 box.ClearTextOnFocus = false
                 Instance.new("UICorner", box).CornerRadius = UDim.new(0, 7)
+                box.Focused:Connect(function()
+                    if uiLocked then box:ReleaseFocus() end
+                end)
                 box.FocusLost:Connect(function()
-                    if opts.Callback then task.spawn(opts.Callback, box.Text) end
+                    if not uiLocked and opts.Callback then task.spawn(opts.Callback, box.Text) end
                 end)
                 return box
             end
@@ -737,7 +745,8 @@ local function tweenTo(cf, speed, skipPortal)
 
     tweenTargetCF = cf
     isTweening = true
-    if hum then
+    local nearWater = (hrp.Position.Y <= 4 or cf.Position.Y <= 4)
+    if hum and nearWater then
         pcall(function()
             hum:SetStateEnabled(Enum.HumanoidStateType.Swimming, false)
             hum.PlatformStand = true
@@ -1665,13 +1674,15 @@ local function stepFarmLevel()
         fastAttack()
         autoSkill()
     elseif mobCF then
-        if mobCF.Position.Y < -200 and hrp.Position.Y > -200 then
+        local lvl = getLevel()
+        local isTiki = (questName == "TikiQuest1" or questName == "TikiQuest2" or questName == "TikiQuest3")
+        if (mobCF.Position.Y < -200 or (lvl >= 2600 and not isTiki)) and hrp.Position.Y > -200 then
             travelToSubmergedIsland()
             return
         end
         local waitCF = mobCF * CFrame.new(0, BF.FarmHeight or 18, 0)
         if (hrp.Position - waitCF.Position).Magnitude > 35 then
-            tweenTo(waitCF)
+            tweenTo(waitCF, BF.TweenSpeed, true)
         else
             hrp.CFrame = waitCF
         end
@@ -2674,7 +2685,7 @@ local MiscTab   = Window:CreateTab("Misc", 4483362458)
 
 -- Farm
 FarmTab:CreateToggle({Name="Auto Farm Level", CurrentValue=BF.AutoFarm, Flag="AF",
-    Callback=function(v) BF.AutoFarm=v; BF.FarmMode="Level" end})
+    Callback=function(v) BF.AutoFarm=v; BF.FarmMode="Level"; if not v then stopTween() end end})
 FarmTab:CreateToggle({Name="Auto Farm Nearest (No Quest)", CurrentValue=BF.AutoFarmNearest, Flag="AFN",
     Callback=function(v) BF.AutoFarmNearest=v end})
 FarmTab:CreateToggle({Name="Auto Farm Bone (Haunted)", CurrentValue=BF.AutoFarmBone, Flag="AFB",
