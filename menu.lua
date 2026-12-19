@@ -646,7 +646,7 @@ local defaults = {
     AntiAFK = true, AntiKick = true, AntiBreak = true,
     ShowFOV = true, AutoSaveConfig = true,
     -- Pro Upgrades
-    NoAttackAnim = true, PortalTP = true,
+    NoAttackAnim = true, PortalTP = false, InstantTPReset = false,
     AutoFarmNearest = false, AutoFarmBone = false,
     BoatFly = true, AutoPrehistoric = false,
     WhiteScreen = false, AutoRejoin = true,
@@ -878,6 +878,13 @@ local function tweenTo(cf, speed, skipPortal)
         local dt = math.min(now - lastStep, 0.08)
         lastStep = now
 
+        local c = player.Character
+        if c then
+            for _, p in ipairs(c:GetDescendants()) do
+                if p:IsA("BasePart") then p.CanCollide = false end
+            end
+        end
+
         hrp.AssemblyLinearVelocity = Vector3.zero
         hrp.AssemblyAngularVelocity = Vector3.zero
 
@@ -894,9 +901,26 @@ local function tweenTo(cf, speed, skipPortal)
     if tweenTargetCF == cf then stopTween() end
 end
 
+local function instantTPReset(cf)
+    stopTween()
+    local hrp = getHRP()
+    local hum = getHum()
+    if not hrp or not hum then return end
+    for _ = 1, 5 do
+        if hrp and hrp.Parent then
+            hrp.CFrame = cf
+            hrp.AssemblyLinearVelocity = Vector3.zero
+        end
+        task.wait(0.05)
+    end
+    if hum and hum.Parent then
+        hum.Health = 0
+    end
+end
+
 local function moveToTarget(hrp, cf)
     if (hrp.Position - cf.Position).Magnitude > 45 then
-        tweenTo(cf)
+        tweenTo(cf, BF.TweenSpeed, true)
     else
         hrp.CFrame = cf
     end
@@ -1733,6 +1757,7 @@ local function getCurrentQuest()
     return fallback
 end
 
+local lockedFarmMob = nil
 local function stepFarmLevel()
     local q = getCurrentQuest()
     if not q then return end
@@ -1764,21 +1789,35 @@ local function stepFarmLevel()
     local hrp = getHRP()
     if not hrp then return end
 
-    local target
-    local enemies = workspace:FindFirstChild("Enemies")
-    if enemies then
-        local bestD = 2000
-        for _, mob in ipairs(enemies:GetChildren()) do
-            local cleanName = mob.Name:gsub(" %[Lv%. %d+%]", "")
-            if cleanName == mobName or mob.Name == mobName then
-                local hum = mob:FindFirstChildOfClass("Humanoid")
-                local mhrp = mob:FindFirstChild("HumanoidRootPart")
-                if hum and hum.Health > 0 and mhrp then
-                    local d = (hrp.Position - mhrp.Position).Magnitude
-                    if d < bestD then bestD = d; target = mob end
+    local target = nil
+    if lockedFarmMob and lockedFarmMob.Parent then
+        local lhum = lockedFarmMob:FindFirstChildOfClass("Humanoid")
+        local lhrp = lockedFarmMob:FindFirstChild("HumanoidRootPart")
+        local lclean = lockedFarmMob.Name:gsub(" %[Lv%. %d+%]", "")
+        if lhum and lhum.Health > 0 and lhrp and (lclean == mobName or lockedFarmMob.Name == mobName) then
+            target = lockedFarmMob
+        else
+            lockedFarmMob = nil
+        end
+    end
+
+    if not target then
+        local enemies = workspace:FindFirstChild("Enemies")
+        if enemies then
+            local bestD = 2000
+            for _, mob in ipairs(enemies:GetChildren()) do
+                local cleanName = mob.Name:gsub(" %[Lv%. %d+%]", "")
+                if cleanName == mobName or mob.Name == mobName then
+                    local hum = mob:FindFirstChildOfClass("Humanoid")
+                    local mhrp = mob:FindFirstChild("HumanoidRootPart")
+                    if hum and hum.Health > 0 and mhrp then
+                        local d = (hrp.Position - mhrp.Position).Magnitude
+                        if d < bestD then bestD = d; target = mob end
+                    end
                 end
             end
         end
+        lockedFarmMob = target
     end
 
     if target and target:FindFirstChild("HumanoidRootPart") then
@@ -2968,6 +3007,8 @@ TPTab:CreateSlider({Name="Island Fly Speed", Range={50,500}, Increment=5, Curren
     Callback=function(v) BF.IslandFlySpeed=v end})
 TPTab:CreateToggle({Name="Use Sea 3 Portals (Fast TP)", CurrentValue=BF.PortalTP, Flag="PTP",
     Callback=function(v) BF.PortalTP=v end})
+TPTab:CreateToggle({Name="Instant TP + Reset (All Islands)", CurrentValue=BF.InstantTPReset, Flag="ITPR",
+    Callback=function(v) BF.InstantTPReset=v end})
 TPTab:CreateButton({Name="Stop Teleport", Callback=stopTween})
 
 TPTab:CreateSection("Sea Travel")
@@ -2975,6 +3016,7 @@ TPTab:CreateButton({Name="Travel to First Sea", Confirm=true, Callback=function(
 TPTab:CreateButton({Name="Travel to Second Sea", Confirm=true, Callback=function() pcall(function() CommF:InvokeServer("TravelDressrosa") end) end})
 TPTab:CreateButton({Name="Travel to Third Sea", Confirm=true, Callback=function() pcall(function() CommF:InvokeServer("TravelZou") end) end})
 TPTab:CreateButton({Name="Submerged Island (Tiki NPC / Dive)", Callback=function() task.spawn(travelToSubmergedIsland) end})
+TPTab:CreateButton({Name="Instant TP (Reset) -> Submerged Island", Callback=function() task.spawn(function() instantTPReset(getSubmergedCF()) end) end})
 
 TPTab:CreateSection("Teleport to Player")
 local selectedTPPlayer = ""
@@ -3009,7 +3051,15 @@ local islandNames = {}
 for name in pairs(Islands) do table.insert(islandNames, name) end
 table.sort(islandNames)
 for _, name in ipairs(islandNames) do
-    TPTab:CreateButton({Name=name, Callback=function() task.spawn(function() tweenTo(Islands[name], BF.IslandFlySpeed) end) end})
+    TPTab:CreateButton({Name=name, Callback=function()
+        task.spawn(function()
+            if BF.InstantTPReset then
+                instantTPReset(Islands[name])
+            else
+                tweenTo(Islands[name], BF.IslandFlySpeed, true)
+            end
+        end)
+    end})
 end
 
 -- ESP
