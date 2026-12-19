@@ -18,19 +18,27 @@
 
 repeat task.wait() until game:IsLoaded() and game:GetService("Players").LocalPlayer
 
--- Cleanup previous execution instances
+-- Cleanup previous execution instances (Delta / gethui compatible)
 local CoreGui = game:GetService("CoreGui")
-for _, guiName in ipairs({"BF_ESP", "BF_ESP_2D", "BF_FOV", "BF_EYE"}) do
-    pcall(function()
-        local old = CoreGui:FindFirstChild(guiName)
-        if old then old:Destroy() end
-    end)
+local GuiParent = (gethui and gethui()) or CoreGui
+for _, container in ipairs({GuiParent, CoreGui}) do
+    for _, guiName in ipairs({"BF_ESP", "BF_ESP_2D", "BF_FOV", "BF_EYE"}) do
+        pcall(function()
+            local old = container:FindFirstChild(guiName)
+            if old then old:Destroy() end
+        end)
+    end
 end
 
--- Load Rayfield (fallback CDN)
+-- Load Rayfield (Sirius primary + shlexware fallback)
 local okRF, Rayfield = pcall(function()
-    return loadstring(game:HttpGet("https://raw.githubusercontent.com/shlexware/Rayfield/main/source"))()
+    return loadstring(game:HttpGet("https://sirius.menu/rayfield"))()
 end)
+if not okRF or not Rayfield then
+    okRF, Rayfield = pcall(function()
+        return loadstring(game:HttpGet("https://raw.githubusercontent.com/shlexware/Rayfield/main/source"))()
+    end)
+end
 if not okRF or not Rayfield then
     okRF, Rayfield = pcall(function()
         return loadstring(game:HttpGet("https://cdn.jsdelivr.net/gh/shlexware/Rayfield@main/source.lua"))()
@@ -130,14 +138,14 @@ end
 -- =====================================================================
 local ESPFolder = Instance.new("Folder")
 ESPFolder.Name = "BF_ESP"
-ESPFolder.Parent = CoreGui
+ESPFolder.Parent = GuiParent
 
 local ESP2DGui = Instance.new("ScreenGui")
 ESP2DGui.Name = "BF_ESP_2D"
 ESP2DGui.ResetOnSpawn = false
 ESP2DGui.IgnoreGuiInset = true
 ESP2DGui.DisplayOrder = 2147483400
-ESP2DGui.Parent = CoreGui
+ESP2DGui.Parent = GuiParent
 
 -- =====================================================================
 -- UTILS
@@ -1316,7 +1324,7 @@ fovGui.Name = "BF_FOV"
 fovGui.ResetOnSpawn = false
 fovGui.IgnoreGuiInset = true
 fovGui.DisplayOrder = 2147483500
-fovGui.Parent = CoreGui
+fovGui.Parent = GuiParent
 
 local fovCircle = Instance.new("Frame")
 fovCircle.AnchorPoint = Vector2.new(0.5, 0.5)
@@ -1648,7 +1656,7 @@ eyeGui.Name = "BF_EYE"
 eyeGui.ResetOnSpawn = false
 eyeGui.IgnoreGuiInset = true
 eyeGui.DisplayOrder = 2147483640
-eyeGui.Parent = CoreGui
+eyeGui.Parent = GuiParent
 
 local eyeBtn = Instance.new("TextButton")
 eyeBtn.Size = UDim2.new(0, 46, 0, 46)
@@ -1667,16 +1675,19 @@ pcall(function()
 end)
 
 local function toggleMenuVisibility()
-    local rfGui = CoreGui:FindFirstChild("Rayfield")
-    if rfGui and rfGui:IsA("ScreenGui") then
-        rfGui.Enabled = not rfGui.Enabled
+    for _, container in ipairs({GuiParent, CoreGui}) do
+        local rfGui = container:FindFirstChild("Rayfield")
+        if rfGui and rfGui:IsA("ScreenGui") then
+            rfGui.Enabled = not rfGui.Enabled
+            return
+        end
     end
 end
 
-local eyeDrag, eyeStart, eyePos
+local eyeDrag, eyeMoved, eyeStart, eyePos = false, false, nil, nil
 eyeBtn.InputBegan:Connect(function(i)
     if i.UserInputType == Enum.UserInputType.MouseButton1 or i.UserInputType == Enum.UserInputType.Touch then
-        eyeDrag = true; eyeStart = i.Position; eyePos = eyeBtn.Position
+        eyeDrag = true; eyeMoved = false; eyeStart = i.Position; eyePos = eyeBtn.Position
         i.Changed:Connect(function()
             if i.UserInputState == Enum.UserInputState.End then eyeDrag = false end
         end)
@@ -1685,12 +1696,15 @@ end)
 UIS.InputChanged:Connect(function(i)
     if eyeDrag and (i.UserInputType == Enum.UserInputType.MouseMovement or i.UserInputType == Enum.UserInputType.Touch) then
         local d = i.Position - eyeStart
-        if d.Magnitude > 5 then
+        if d.Magnitude > 6 then
+            eyeMoved = true
             eyeBtn.Position = UDim2.new(eyePos.X.Scale, eyePos.X.Offset + d.X, eyePos.Y.Scale, eyePos.Y.Offset + d.Y)
         end
     end
 end)
-eyeBtn.MouseButton1Click:Connect(toggleMenuVisibility)
+eyeBtn.MouseButton1Click:Connect(function()
+    if not eyeMoved then toggleMenuVisibility() end
+end)
 
 local activeTouches, threeLock = {}, false
 local function countTouches() local c = 0; for _ in pairs(activeTouches) do c = c + 1 end; return c end
