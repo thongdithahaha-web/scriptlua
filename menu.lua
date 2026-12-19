@@ -1,1122 +1,1779 @@
--- ================= UI NỘI BỘ v2 (thay Rayfield, không HTTP) =================
-local Rayfield = (function()
-    local UIS      = game:GetService("UserInputService")
-    local TweenSvc = game:GetService("TweenService")
-    local HttpSvc  = game:GetService("HttpService")
-    local CG       = game:GetService("CoreGui")
-    local LP       = game:GetService("Players").LocalPlayer
+-- =====================================================================
+-- Blox Fruits Ultimate v5 (Rayfield) — FIXED & EXPANDED
+-- Fixes:
+--   1. ESP Line/Box parented to ScreenGui (was Folder -> invisible) + RenderStepped + cleanup
+--   2. Non-blocking task loops (fixes Farm/Chest/Mastery/Race/Awaken blocking each other)
+--   3. Nil-safe getHRP()/getHum() on respawn + CharacterAdded speed/jump restore
+--   4. Rayfield Dropdown table/string handling + TP Player dropdown (no broken b:Destroy())
+--   5. Gun weapon equip + already-equipped check + VirtualInputManager skill keys (Z/X/C/V)
+--   6. Anti-fall BodyVelocity during Tween + Noclip restore on toggle off
+--   7. Throttled Chest cache & Enemies-only Raid/Trial targeting (no workspace:GetDescendants lag)
+--   8. Aimbot mousemoverel guard + Z>0 viewport check + cleanup on re-exec
+-- Added:
+--   - Sea 1 / Sea 2 / Sea 3 detection & Sea Travel buttons
+--   - Accurate Sea 1/2/3 QuestData (1 - 2550+) & BossList
+--   - Auto Buy tab/toggles (Buso, Ken, Geppo, Soru, Random Fruit)
+--   - Redeem All Codes, Walk on Water, Fullbright, Server Hop Low / Rejoin
+-- =====================================================================
 
-    local env = (getgenv and getgenv()) or _G
-    if env._LKCUI_Cleanup then
-        pcall(env._LKCUI_Cleanup)
+repeat task.wait() until game:IsLoaded() and game:GetService("Players").LocalPlayer
+
+-- Cleanup previous execution instances
+local CoreGui = game:GetService("CoreGui")
+for _, guiName in ipairs({"BF_ESP", "BF_ESP_2D", "BF_FOV", "BF_EYE"}) do
+    pcall(function()
+        local old = CoreGui:FindFirstChild(guiName)
+        if old then old:Destroy() end
+    end)
+end
+
+-- Load Rayfield (fallback CDN)
+local okRF, Rayfield = pcall(function()
+    return loadstring(game:HttpGet("https://raw.githubusercontent.com/shlexware/Rayfield/main/source"))()
+end)
+if not okRF or not Rayfield then
+    okRF, Rayfield = pcall(function()
+        return loadstring(game:HttpGet("https://cdn.jsdelivr.net/gh/shlexware/Rayfield@main/source.lua"))()
+    end)
+end
+if not okRF or not Rayfield then
+    return game:GetService("StarterGui"):SetCore("SendNotification", {
+        Title = "ERROR",
+        Text = "Failed to load Rayfield UI!",
+        Duration = 5
+    })
+end
+
+local Players          = game:GetService("Players")
+local RS               = game:GetService("ReplicatedStorage")
+local RunService       = game:GetService("RunService")
+local UIS              = game:GetService("UserInputService")
+local TweenService     = game:GetService("TweenService")
+local VirtualUser      = game:GetService("VirtualUser")
+local VirtualInputMgr  = game:GetService("VirtualInputManager")
+local Lighting         = game:GetService("Lighting")
+local TeleportService  = game:GetService("TeleportService")
+local HttpService      = game:GetService("HttpService")
+
+local player = Players.LocalPlayer
+local mouse  = player:GetMouse()
+
+local Remotes = RS:WaitForChild("Remotes")
+local CommF   = Remotes:WaitForChild("CommF_")
+local CommE   = Remotes:FindFirstChild("CommE")
+
+-- Executor fallbacks
+local newcclosure = newcclosure or function(f) return f end
+local checkcaller = checkcaller or function() return false end
+
+-- Sea detection
+local PlaceId = game.PlaceId
+local Sea1 = (PlaceId == 2753915549)
+local Sea2 = (PlaceId == 4442272183)
+local Sea3 = (PlaceId == 7449423635)
+local CurrentSeaName = Sea1 and "First Sea" or (Sea2 and "Second Sea" or (Sea3 and "Third Sea" or "Unknown Sea"))
+
+-- =====================================================================
+-- CONFIG
+-- =====================================================================
+getgenv().BF = getgenv().BF or {}
+local BF = getgenv().BF
+
+local defaults = {
+    -- Farm
+    AutoFarm = false, FarmMode = "Level", SelectWeapon = "Melee",
+    AutoQuest = true, BringMob = true, FastAttack = true, AttackDelay = 0.08,
+    AutoChest = false, ChestRadius = 800, ChestDelay = 0.35,
+    -- Boss / Sea / Mat
+    AutoBoss = false, SelectedBoss = "Nearest", AutoBossHop = false,
+    AutoSeaBeast = false, AutoMaterial = false, SelectedMaterial = "Leather",
+    AutoMastery = false,
+    -- Auto Buy
+    AutoBuy = false, AutoBuyBuso = false, AutoBuyKen = false,
+    AutoBuyGeppo = false, AutoBuySoru = false, AutoRandomFruit = false,
+    -- Combat
+    Aimbot = false, AimbotFOV = 200, AimbotSmooth = 0.15, SilentAim = false,
+    AutoHaki = true, AutoKen = false, ObservationDodge = false,
+    AutoSkill = false, AutoSkillDelay = 0.2,
+    AutoKillAura = false, KillAuraRadius = 25,
+    -- Player
+    WalkSpeed = 16, JumpPower = 50, InfJump = false, SpeedEnabled = false,
+    Noclip = false, SpeedBypass = true, FakeSpeed = 16, WalkOnWater = false,
+    -- ESP
+    ESP = false, ESP_Mob = true, ESP_Player = true, ESP_Fruit = true, ESP_Boss = true,
+    ESPLine = true, ESPBox = true, ESPHighlight = true, ESPMaxDist = 1500,
+    -- Stats
+    AutoStats = false, StatPriority = "Melee",
+    -- Fruit
+    FruitNotifier = true, AutoStoreFruit = true, AdvancedFruitSniper = false,
+    FruitNotifyCooldown = 30, SniperRange = 2000,
+    AutoStoreInventory = false, FruitServerHop = false,
+    -- Race / Awaken / Raid
+    AutoRace = false, AutoAwaken = false,
+    AutoRaid = false, AutoTrial = false, AutoRaidKill = true,
+    -- Misc
+    SuperLagFix = false, Fullbright = false, AntiCheatSoft = true,
+    AntiAFK = true, AntiKick = true, AntiBreak = true,
+    ShowFOV = true,
+}
+for k, v in pairs(defaults) do
+    if BF[k] == nil then BF[k] = v end
+end
+
+local function unwrapDropdown(v)
+    if type(v) == "table" then return v[1] end
+    return v
+end
+
+-- =====================================================================
+-- CONTAINERS
+-- =====================================================================
+local ESPFolder = Instance.new("Folder")
+ESPFolder.Name = "BF_ESP"
+ESPFolder.Parent = CoreGui
+
+local ESP2DGui = Instance.new("ScreenGui")
+ESP2DGui.Name = "BF_ESP_2D"
+ESP2DGui.ResetOnSpawn = false
+ESP2DGui.IgnoreGuiInset = true
+ESP2DGui.DisplayOrder = 2147483400
+ESP2DGui.Parent = CoreGui
+
+-- =====================================================================
+-- UTILS
+-- =====================================================================
+local function getChar()
+    return player.Character
+end
+
+local function getHRP()
+    local c = player.Character
+    return c and c:FindFirstChild("HumanoidRootPart")
+end
+
+local function getHum()
+    local c = player.Character
+    return c and c:FindFirstChildOfClass("Humanoid")
+end
+
+local function getLevel()
+    local ok, lvl = pcall(function()
+        return player.Data.Level.Value
+    end)
+    return ok and lvl or 1
+end
+
+-- Safe Tween with anti-gravity BodyVelocity & cancellation
+local activeTween = nil
+local activeBV = nil
+local function stopTween()
+    if activeTween then
+        pcall(function() activeTween:Cancel() end)
+        activeTween = nil
+    end
+    if activeBV then
+        pcall(function() activeBV:Destroy() end)
+        activeBV = nil
+    end
+end
+
+local function tweenTo(cf, speed)
+    speed = speed or 220
+    local hrp = getHRP()
+    if not hrp or not hrp.Parent then return end
+    stopTween()
+
+    local dist = (hrp.Position - cf.Position).Magnitude
+    if dist < 5 then
+        hrp.CFrame = cf
+        return
     end
 
-    local UI = {}
-    UI.Flags = {}
-    local connections = {}
-    local screenGuis  = {}
-    local configFile  = nil
-    local theme = {
-        Bg          = Color3.fromRGB(16, 16, 22),
-        Top         = Color3.fromRGB(28, 20, 42),
-        Bar         = Color3.fromRGB(22, 18, 30),
-        Card        = Color3.fromRGB(32, 24, 46),
-        CardHover   = Color3.fromRGB(46, 34, 66),
-        Accent      = Color3.fromRGB(140, 70, 225),
-        AccentSoft  = Color3.fromRGB(190, 130, 255),
-        Text        = Color3.fromRGB(240, 240, 248),
-        SubText     = Color3.fromRGB(170, 155, 195),
-        Stroke      = Color3.fromRGB(110, 55, 185),
-        StrokeDim   = Color3.fromRGB(62, 46, 90),
-        Danger      = Color3.fromRGB(205, 58, 68),
-        Success     = Color3.fromRGB(58, 175, 105),
-        Warn        = Color3.fromRGB(255, 185, 95),
-    }
+    local bv = Instance.new("BodyVelocity")
+    bv.MaxForce = Vector3.new(9e9, 9e9, 9e9)
+    bv.Velocity = Vector3.zero
+    bv.Parent = hrp
+    activeBV = bv
 
-    local function track(conn)
-        table.insert(connections, conn)
-        return conn
+    local t = math.clamp(dist / speed, 0.05, 8)
+    local tw = TweenService:Create(hrp, TweenInfo.new(t, Enum.EasingStyle.Linear), {CFrame = cf})
+    activeTween = tw
+    tw:Play()
+
+    local done = false
+    local conn
+    conn = tw.Completed:Connect(function()
+        done = true
+        if conn then conn:Disconnect() end
+    end)
+
+    while not done do
+        if not hrp or not hrp.Parent then break end
+        task.wait(0.05)
     end
+    stopTween()
+end
 
-    local function getRoot()
-        local ok, r = pcall(function() if gethui then return gethui() end end)
-        if ok and r then return r end
-        local ok2, r2 = pcall(function() return CG end)
-        if ok2 and r2 then return r2 end
-        return LP:WaitForChild("PlayerGui")
-    end
-
-    local ROOT = getRoot()
-
-    local function new(cls, props, parent)
-        local inst = Instance.new(cls)
-        if props then
-            for k, v in pairs(props) do
-                pcall(function() inst[k] = v end)
+-- Throttled BringMob
+local lastBring = 0
+local function bringMobs(cf, targetName)
+    if not BF.BringMob then return end
+    if tick() - lastBring < 0.15 then return end
+    lastBring = tick()
+    local enemies = workspace:FindFirstChild("Enemies")
+    if not enemies then return end
+    for _, mob in ipairs(enemies:GetChildren()) do
+        if not targetName or mob.Name == targetName then
+            local hum = mob:FindFirstChildOfClass("Humanoid")
+            local mhrp = mob:FindFirstChild("HumanoidRootPart")
+            if hum and mhrp and hum.Health > 0 and (mhrp.Position - cf.Position).Magnitude < 300 then
+                mhrp.CFrame = cf
+                mhrp.CanCollide = false
+                mhrp.AssemblyLinearVelocity = Vector3.zero
+                pcall(function() sethiddenproperty(player, "SimulationRadius", math.huge) end)
             end
         end
-        if parent then inst.Parent = parent end
-        return inst
     end
+end
 
-    local function corner(inst, r)
-        return new("UICorner", {CornerRadius = UDim.new(0, r or 6)}, inst)
+-- Noclip with restore
+local wasNoclip = false
+local function noclipStep()
+    local c = player.Character
+    if not c then return end
+    if BF.Noclip or BF.AutoFarm or BF.AutoBoss or BF.AutoMaterial or BF.AutoMastery then
+        wasNoclip = true
+        for _, p in ipairs(c:GetDescendants()) do
+            if p:IsA("BasePart") then p.CanCollide = false end
+        end
+    elseif wasNoclip then
+        wasNoclip = false
+        local hrp = c:FindFirstChild("HumanoidRootPart")
+        if hrp then hrp.CanCollide = true end
     end
+end
 
-    local function stroke(inst, color, thickness, transparency)
-        return new("UIStroke", {
-            Color = color or theme.Stroke,
-            Thickness = thickness or 1,
-            Transparency = transparency or 0,
-            ApplyStrokeMode = Enum.ApplyStrokeMode.Border,
-        }, inst)
-    end
+-- =====================================================================
+-- ANTI-CHEAT: METATABLE HOOK (Speed bypass + Anti-Kick/BreakJoints)
+-- =====================================================================
+if not getgenv().BF_V5_HOOKED then
+    getgenv().BF_V5_HOOKED = true
+    pcall(function()
+        local mt = getrawmetatable(game)
+        local oldIndex, oldNewIndex, oldNamecall = mt.__index, mt.__newindex, mt.__namecall
+        setreadonly(mt, false)
 
-    local function tween(inst, time, props)
-        local t = TweenSvc:Create(inst, TweenInfo.new(time or 0.16, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), props)
-        t:Play()
-        return t
-    end
+        mt.__index = newcclosure(function(self, key)
+            if not checkcaller() then
+                local cfg = getgenv().BF
+                if cfg and cfg.SpeedEnabled and cfg.SpeedBypass
+                   and typeof(self) == "Instance" and self:IsA("Humanoid") then
+                    local mc = player.Character
+                    if mc and self:IsDescendantOf(mc) and key == "WalkSpeed" then
+                        return cfg.FakeSpeed
+                    end
+                end
+            end
+            return oldIndex(self, key)
+        end)
 
-    local function makeHandle(rootInst, extras)
-        local h = extras or {}
-        h.Instance = rootInst
-        function h:Destroy()
-            if rootInst and rootInst.Parent then
-                pcall(function() rootInst:Destroy() end)
+        mt.__newindex = newcclosure(function(self, key, val)
+            if not checkcaller() then
+                local cfg = getgenv().BF
+                if cfg and cfg.SpeedEnabled and cfg.SpeedBypass
+                   and typeof(self) == "Instance" and self:IsA("Humanoid") then
+                    local mc = player.Character
+                    if mc and self:IsDescendantOf(mc) and key == "WalkSpeed" then
+                        return oldNewIndex(self, key, cfg.WalkSpeed)
+                    end
+                end
+            end
+            return oldNewIndex(self, key, val)
+        end)
+
+        mt.__namecall = newcclosure(function(self, ...)
+            if not checkcaller() then
+                local cfg = getgenv().BF
+                local method = getnamecallmethod()
+                if cfg then
+                    if cfg.AntiKick and method == "Kick" and self == player then
+                        return nil
+                    end
+                    if cfg.AntiBreak and method == "BreakJoints" then
+                        local mc = player.Character
+                        if mc and typeof(self) == "Instance"
+                           and (self == mc or self:IsDescendantOf(mc)) then
+                            return nil
+                        end
+                    end
+                end
+            end
+            return oldNamecall(self, ...)
+        end)
+
+        setreadonly(mt, true)
+    end)
+end
+
+-- =====================================================================
+-- DATA TABLES (Sea 1 / Sea 2 / Sea 3)
+-- =====================================================================
+local QuestData = {
+    -- Sea 1
+    {1, 9,       "BanditQuest1",     1, "Bandit",               CFrame.new(1060, 17, 1547)},
+    {10, 14,     "JungleQuest",      1, "Monkey",               CFrame.new(-1602, 37, 146)},
+    {15, 29,     "JungleQuest",      2, "Gorilla",              CFrame.new(-1165, 7, -367)},
+    {30, 39,     "BuggyQuest1",      1, "Pirate",               CFrame.new(-1181, 5, 3804)},
+    {40, 59,     "BuggyQuest1",      2, "Brute",                CFrame.new(-1145, 15, 4350)},
+    {60, 74,     "DesertQuest",      1, "Desert Bandit",        CFrame.new(944, 21, 1280)},
+    {75, 89,     "DesertQuest",      2, "Desert Officer",       CFrame.new(1580, 10, 4370)},
+    {90, 99,     "SnowQuest",        1, "Snow Bandit",          CFrame.new(1350, 87, -1320)},
+    {100, 119,   "SnowQuest",        2, "Snowman",              CFrame.new(1200, 138, -1440)},
+    {120, 149,   "MarineQuest2",     1, "Chief Petty Officer",  CFrame.new(-4855, 23, 4320)},
+    {150, 174,   "SkyQuest",         1, "Sky Bandit",           CFrame.new(-4980, 295, -2840)},
+    {175, 189,   "SkyQuest",         2, "Dark Master",          CFrame.new(-5250, 390, -2280)},
+    {190, 209,   "PrisonerQuest",    1, "Prisoner",             CFrame.new(5310, 88, 475)},
+    {210, 249,   "PrisonerQuest",    2, "Dangerous Prisoner",   CFrame.new(5415, 96, 690)},
+    {250, 274,   "ColosseumQuest",   1, "Toga Warrior",         CFrame.new(-1820, 50, -2740)},
+    {275, 299,   "ColosseumQuest",   2, "Gladiator",            CFrame.new(-1290, 80, -3280)},
+    {300, 324,   "MagmaQuest",       1, "Military Soldier",     CFrame.new(-5400, 11, 8450)},
+    {325, 374,   "MagmaQuest",       2, "Military Spy",         CFrame.new(-5800, 80, 8820)},
+    {375, 399,   "FishmanQuest",     1, "Fishman Warrior",      CFrame.new(60850, 19, 1500)},
+    {400, 449,   "FishmanQuest",     2, "Fishman Commando",     CFrame.new(61890, 19, 1470)},
+    {450, 474,   "SkyExp1Quest",     1, "God's Guard",          CFrame.new(-4721, 845, -1954)},
+    {475, 524,   "SkyExp1Quest",     2, "Shanda",               CFrame.new(-7680, 5567, -490)},
+    {525, 549,   "SkyExp2Quest",     1, "Royal Squad",          CFrame.new(-7680, 5607, -1440)},
+    {550, 624,   "SkyExp2Quest",     2, "Royal Soldier",        CFrame.new(-7830, 5607, -1720)},
+    {625, 649,   "FountainQuest",    1, "Galley Pirate",        CFrame.new(5556, 39, 3980)},
+    {650, 699,   "FountainQuest",    2, "Galley Captain",       CFrame.new(5656, 39, 4925)},
+    -- Sea 2
+    {700, 724,   "Area1Quest",       1, "Raider",               CFrame.new(-740, 39, 2390)},
+    {725, 774,   "Area1Quest",       2, "Mercenary",            CFrame.new(-980, 73, 1420)},
+    {775, 799,   "Area2Quest",       1, "Swan Pirate",          CFrame.new(980, 122, 1220)},
+    {800, 874,   "Area2Quest",       2, "Factory Staff",        CFrame.new(300, 73, -50)},
+    {875, 899,   "MarineQuest3",     1, "Marine Lieutenant",    CFrame.new(-2800, 73, -3040)},
+    {900, 949,   "MarineQuest3",     2, "Marine Captain",       CFrame.new(-1870, 73, -3290)},
+    {950, 974,   "ZombieQuest",      1, "Zombie",               CFrame.new(-5630, 49, -650)},
+    {975, 999,   "ZombieQuest",      2, "Vampire",              CFrame.new(-6030, 7, -1310)},
+    {1000, 1049, "SnowMountainQuest",1, "Snow Trooper",         CFrame.new(530, 402, -5330)},
+    {1050, 1099, "SnowMountainQuest",2, "Winter Warrior",       CFrame.new(1220, 455, -5170)},
+    {1100, 1124, "IceSideQuest",     1, "Lab Subordinate",      CFrame.new(-5770, 16, -4520)},
+    {1125, 1174, "IceSideQuest",     2, "Horned Warrior",       CFrame.new(-6400, 16, -5780)},
+    {1175, 1199, "FireSideQuest",    1, "Magma Ninja",          CFrame.new(-5450, 78, -5840)},
+    {1200, 1249, "FireSideQuest",    2, "Lava Pirate",          CFrame.new(-5250, 50, -4740)},
+    {1250, 1274, "ShipQuest1",       1, "Ship Deckhand",        CFrame.new(1040, 125, 32900)},
+    {1275, 1299, "ShipQuest1",       2, "Ship Engineer",        CFrame.new(910, 125, 33100)},
+    {1300, 1324, "ShipQuest2",       1, "Ship Steward",         CFrame.new(920, 125, 33400)},
+    {1325, 1349, "ShipQuest2",       2, "Ship Officer",         CFrame.new(920, 181, 33300)},
+    {1350, 1374, "FrostQuest",       1, "Arctic Warrior",       CFrame.new(5980, 29, -6230)},
+    {1375, 1424, "FrostQuest",       2, "Snow Lurker",          CFrame.new(5510, 29, -6740)},
+    {1425, 1449, "ForgottenQuest",   1, "Sea Soldier",          CFrame.new(-3030, 67, -9780)},
+    {1450, 1499, "ForgottenQuest",   2, "Water Fighter",        CFrame.new(-3350, 239, -10530)},
+    -- Sea 3
+    {1500, 1524, "PiratePortQuest",  1, "Pirate Millionaire",   CFrame.new(-290, 44, 5580)},
+    {1525, 1574, "PiratePortQuest",  2, "Pistol Billionaire",   CFrame.new(-720, 74, 5910)},
+    {1575, 1599, "AmazonQuest",      1, "Dragon Crew Warrior",  CFrame.new(6380, 52, -1100)},
+    {1600, 1624, "AmazonQuest",      2, "Dragon Crew Archer",   CFrame.new(6690, 378, 330)},
+    {1625, 1649, "AmazonQuest2",     1, "Female Islander",      CFrame.new(5360, 602, 740)},
+    {1650, 1699, "AmazonQuest2",     2, "Giant Islander",       CFrame.new(4780, 602, 460)},
+    {1700, 1724, "MarineTreeIsland", 1, "Marine Commodore",     CFrame.new(2280, 73, -7150)},
+    {1725, 1774, "MarineTreeIsland", 2, "Marine Rear Admiral",  CFrame.new(3580, 124, -7000)},
+    {1775, 1799, "DeepForestIsland3",1, "Fishman Raider",       CFrame.new(-10580, 332, -8760)},
+    {1800, 1824, "DeepForestIsland3",2, "Fishman Captain",      CFrame.new(-10990, 332, -8940)},
+    {1825, 1849, "DeepForestIsland", 1, "Forest Pirate",        CFrame.new(-13440, 332, -7760)},
+    {1850, 1899, "DeepForestIsland", 2, "Mythological Pirate",  CFrame.new(-13580, 470, -6920)},
+    {1900, 1924, "DeepForestIsland2",1, "Jungle Pirate",        CFrame.new(-12250, 332, -10450)},
+    {1925, 1974, "DeepForestIsland2",2, "Musketeer Pirate",     CFrame.new(-13290, 392, -9770)},
+    {1975, 1999, "HauntedQuest1",    1, "Reborn Skeleton",      CFrame.new(-8760, 142, 6030)},
+    {2000, 2024, "HauntedQuest1",    2, "Living Zombie",        CFrame.new(-10140, 139, 5910)},
+    {2025, 2049, "HauntedQuest2",    1, "Demonic Soul",         CFrame.new(-9505, 172, 6160)},
+    {2050, 2074, "HauntedQuest2",    2, "Posessed Mummy",       CFrame.new(-9580, 6, 6220)},
+    {2075, 2099, "NutsIslandQuest",  1, "Peanut Scout",         CFrame.new(-2140, 38, -10190)},
+    {2100, 2124, "NutsIslandQuest",  2, "Peanut President",     CFrame.new(-2210, 38, -10590)},
+    {2125, 2149, "IceCreamIslandQuest",1,"Ice Cream Chef",      CFrame.new(-880, 66, -10910)},
+    {2150, 2199, "IceCreamIslandQuest",2,"Ice Cream Commander", CFrame.new(-620, 127, -11300)},
+    {2200, 2224, "CakeQuest1",       1, "Cookie Crafter",       CFrame.new(-2360, 38, -12090)},
+    {2225, 2249, "CakeQuest1",       2, "Cake Guard",           CFrame.new(-1650, 38, -12290)},
+    {2250, 2274, "CakeQuest2",       1, "Baking Staff",         CFrame.new(-1880, 38, -12980)},
+    {2275, 2299, "CakeQuest2",       2, "Head Baker",           CFrame.new(-2200, 53, -12850)},
+    {2300, 2324, "ChocQuest1",       1, "Cocoa Warrior",        CFrame.new(230, 25, -12190)},
+    {2325, 2349, "ChocQuest1",       2, "Chocolate Bar Battler",CFrame.new(640, 25, -12580)},
+    {2350, 2374, "ChocQuest2",       1, "Sweet Thief",          CFrame.new(115, 25, -12770)},
+    {2375, 2399, "ChocQuest2",       2, "Candy Rebel",          CFrame.new(47, 25, -12890)},
+    {2400, 2449, "CandyQuest1",      1, "Candy Pirate",         CFrame.new(-1310, 60, -14500)},
+    {2450, 2474, "CandyQuest1",      2, "Snow Demon",           CFrame.new(-830, 60, -14540)},
+    {2475, 2524, "TikiQuest1",       1, "Isle Outlaw",          CFrame.new(-16470, 12, -190)},
+    {2525, 2549, "TikiQuest2",       1, "Sun-kissed Warrior",   CFrame.new(-16350, 25, 1080)},
+    {2550, 99999,"TikiQuest3",       1, "Isle Champion",        CFrame.new(-16600, 25, 1200)},
+}
+
+local BossList = {
+    ["Nearest"] = nil,
+    ["Saber Expert"] = CFrame.new(-1458, 30, -51),
+    ["The Saw"] = CFrame.new(-690, 15, 1580),
+    ["Bobby"] = CFrame.new(-1131, 14, 4080),
+    ["Yeti"] = CFrame.new(1218, 138, -1488),
+    ["Mob Leader"] = CFrame.new(-2850, 7, 5350),
+    ["Vice Admiral"] = CFrame.new(-4950, 73, 4340),
+    ["Warden"] = CFrame.new(5230, 88, 740),
+    ["Chief Warden"] = CFrame.new(5200, 88, 940),
+    ["Swan"] = CFrame.new(5230, 88, 750),
+    ["Magma Admiral"] = CFrame.new(-5530, 85, 8460),
+    ["Fishman Lord"] = CFrame.new(61120, 19, 1560),
+    ["Wysper"] = CFrame.new(-7925, 5545, -636),
+    ["Thunder God"] = CFrame.new(-7748, 5607, -2305),
+    ["Cyborg"] = CFrame.new(6130, 10, 3915),
+    -- Sea 2
+    ["Diamond"] = CFrame.new(-1570, 198, -2),
+    ["Jeremy"] = CFrame.new(2316, 449, 787),
+    ["Fajita"] = CFrame.new(-2085, 73, -4200),
+    ["Don Swan"] = CFrame.new(2288, 15, 863),
+    ["Smoke Admiral"] = CFrame.new(-5078, 24, -5352),
+    ["Cursed Captain"] = CFrame.new(912, 186, 33591),
+    ["Darkbeard"] = CFrame.new(3677, 62, -3144),
+    ["Order"] = CFrame.new(-6220, 16, -5045),
+    ["Awakened Ice Admiral"] = CFrame.new(6407, 340, -6891),
+    ["Tide Keeper"] = CFrame.new(-3795, 105, -11421),
+    -- Sea 3
+    ["Stone"] = CFrame.new(-1086, 39, 6768),
+    ["Island Empress"] = CFrame.new(5713, 602, 202),
+    ["Kilo Admiral"] = CFrame.new(2890, 424, -7230),
+    ["Captain Elephant"] = CFrame.new(-13376, 433, -8071),
+    ["Beautiful Pirate"] = CFrame.new(5312, 22, -52),
+    ["Cake Queen"] = CFrame.new(-709, 381, -11011),
+    ["Dough King"] = CFrame.new(-2151, 149, -12404),
+    ["Soul Reaper"] = CFrame.new(-9524, 315, 6656),
+    ["rip_indra True Form"] = CFrame.new(-5359, 424, -2735),
+}
+
+local MaterialMobs = {
+    ["Leather"] = {"Pirate", "Brute", "Marine Commodore"},
+    ["Scrap Metal"] = {"Brute", "Factory Staff", "Pirate Millionaire"},
+    ["Magma Ore"] = {"Military Soldier", "Military Spy", "Magma Ninja", "Lava Pirate"},
+    ["Fish Tail"] = {"Fishman Warrior", "Fishman Commando", "Fishman Raider", "Fishman Captain"},
+    ["Angel Wings"] = {"God's Guard", "Shanda", "Royal Squad", "Royal Soldier"},
+    ["Ectoplasm"] = {"Ship Deckhand", "Ship Engineer", "Ship Steward", "Ship Officer"},
+    ["Bones"] = {"Reborn Skeleton", "Living Zombie", "Demonic Soul", "Posessed Mummy"},
+    ["Conjured Cocoa"] = {"Cocoa Warrior", "Chocolate Bar Battler", "Sweet Thief", "Candy Rebel"},
+    ["Vampire Fang"] = {"Vampire"},
+    ["Demonic Wisp"] = {"Demonic Soul"},
+    ["Dragon Scale"] = {"Dragon Crew Warrior", "Dragon Crew Archer"},
+    ["Gunpowder"] = {"Pistol Billionaire"},
+    ["Mini Tusk"] = {"Mythological Pirate"},
+}
+
+local Islands = {
+    ["Start Island"] = CFrame.new(1071, 16, 1426),
+    ["Jungle"] = CFrame.new(-1612, 36, 149),
+    ["Pirate Village"] = CFrame.new(-1181, 4, 3803),
+    ["Desert"] = CFrame.new(944, 20, 4373),
+    ["Frozen Village"] = CFrame.new(1347, 104, -1319),
+    ["Marine Fortress"] = CFrame.new(-4914, 50, 4281),
+    ["Sky 1"] = CFrame.new(-4969, 717, -2622),
+    ["Sky 2"] = CFrame.new(-7894, 5547, -380),
+    ["Prison"] = CFrame.new(4875, 5, 734),
+    ["Colosseum"] = CFrame.new(-1427, 7, -2792),
+    ["Magma Village"] = CFrame.new(-5247, 12, 8504),
+    ["Underwater City"] = CFrame.new(61163, 11, 1819),
+    ["Fountain City"] = CFrame.new(5127, 59, 4105),
+    -- Sea 2
+    ["Kingdom of Rose"] = CFrame.new(-429, 72, 1836),
+    ["Cafe"] = CFrame.new(-380, 77, 255),
+    ["Green Zone"] = CFrame.new(-2448, 73, -3210),
+    ["Graveyard"] = CFrame.new(-5411, 48, -721),
+    ["Snow Mountain"] = CFrame.new(753, 408, -5274),
+    ["Hot and Cold"] = CFrame.new(-5924, 15, -5096),
+    ["Cursed Ship"] = CFrame.new(923, 125, 32885),
+    ["Ice Castle"] = CFrame.new(6148, 294, -6741),
+    ["Forgotten Island"] = CFrame.new(-3032, 317, -10075),
+    -- Sea 3
+    ["Port Town"] = CFrame.new(-290, 6, 5343),
+    ["Hydra Island"] = CFrame.new(5749, 611, -276),
+    ["Great Tree"] = CFrame.new(2681, 1682, -7190),
+    ["Floating Turtle"] = CFrame.new(-13274, 532, -7579),
+    ["Castle on the Sea"] = CFrame.new(-5074, 314, -2991),
+    ["Haunted Castle"] = CFrame.new(-9515, 164, 5786),
+    ["Sea of Treats"] = CFrame.new(-2021, 37, -12028),
+    ["Tiki Outpost"] = CFrame.new(-16220, 9, 440),
+}
+
+local PromoCodes = {
+    "KITT_RESET", "Sub2CaptainMaui", "SUB2GAMERROBOT_RESET1", "Sub2Fer999",
+    "Enyu_is_Pro", "Magicbus", "JCWK", "Starcodeheo", "Bluxxy",
+    "fudd10_v2", "FUDD10", "BIGNEWS", "THEGREATACE", "SUB2GAMERROBOT_EXP1",
+    "StrawHatMaine", "Sub2OfficialNoobie", "SUB2NOOBMASTER123", "Sub2Daigrock",
+    "Axiore", "TantaiGaming", "kittgaming", "Sub2UncleKizaru", "Bignews",
+    "SECRET_ADMIN", "CHANDLER", "EARN_FRUITS", "FIGHT4FRUIT", "NOEXPLOIT",
+    "NOOB2ADMIN", "CODESLIDE", "ADMINHACKED", "ADMINDARES", "fruitconcepts",
+    "krazydares", "TRIPLEABUSE", "SEATROLLING", "24NOADMIN", "REWARDFUN",
+    "NEWTROLL", "AXIORE", "GIFTS", "JULYUPDATE_RESET"
+}
+
+-- =====================================================================
+-- AIMBOT (FOV fixed: Z>0 check + mousemoverel guard)
+-- =====================================================================
+local function getClosest()
+    local cam = workspace.CurrentCamera
+    if not cam then return nil end
+    local vp = cam.ViewportSize
+    local center = Vector2.new(vp.X / 2, vp.Y / 2)
+    local closest, bestD = nil, BF.AimbotFOV
+
+    local function check(obj)
+        local hum = obj:FindFirstChildOfClass("Humanoid")
+        local part = obj:FindFirstChild("Head") or obj:FindFirstChild("HumanoidRootPart")
+        if hum and part and hum.Health > 0 then
+            local sp, onS = cam:WorldToViewportPoint(part.Position)
+            if onS and sp.Z > 0 then
+                local d = (Vector2.new(sp.X, sp.Y) - center).Magnitude
+                if d < bestD then
+                    bestD = d
+                    closest = part
+                end
             end
         end
-        return h
     end
 
-    local function cleanup()
-        for _, c in ipairs(connections) do
-            pcall(function() c:Disconnect() end)
-        end
-        table.clear(connections)
-        for _, g in ipairs(screenGuis) do
-            pcall(function() g:Destroy() end)
-        end
-        table.clear(screenGuis)
-        for _, name in ipairs({"LKCUI_Root", "LKCUI_Eye", "LKCUI_Notify"}) do
-            local old = ROOT:FindFirstChild(name)
-            if old then pcall(function() old:Destroy() end) end
-        end
-        if env._LKCUI_Cleanup == cleanup then
-            env._LKCUI_Cleanup = nil
-        end
+    for _, plr in ipairs(Players:GetPlayers()) do
+        if plr ~= player and plr.Character then check(plr.Character) end
     end
-    env._LKCUI_Cleanup = cleanup
-
-    function UI:Destroy()
-        cleanup()
+    local enemies = workspace:FindFirstChild("Enemies")
+    if enemies then
+        for _, mob in ipairs(enemies:GetChildren()) do check(mob) end
     end
+    return closest
+end
 
-    function UI:DestroyElement(el)
-        if el and el.Destroy then
-            pcall(function() el:Destroy() end)
+local function aimbotLoop()
+    if not BF.Aimbot then return end
+    local cam = workspace.CurrentCamera
+    if not cam then return end
+    local target = getClosest()
+    if not target then return end
+    if BF.SilentAim and mousemoverel then
+        local sp, onS = cam:WorldToViewportPoint(target.Position)
+        if onS and sp.Z > 0 then
+            local vp = cam.ViewportSize
+            local dx = (sp.X - vp.X / 2) * BF.AimbotSmooth
+            local dy = (sp.Y - vp.Y / 2) * BF.AimbotSmooth
+            mousemoverel(dx, dy)
         end
+    else
+        cam.CFrame = cam.CFrame:Lerp(CFrame.new(cam.CFrame.Position, target.Position), BF.AimbotSmooth)
     end
+end
 
-    function UI:SaveConfiguration()
-        if not configFile or not writefile then return false end
-        local data = {}
-        for k, flag in pairs(UI.Flags) do
-            if type(flag) == "table" and flag.CurrentValue ~= nil then
-                data[k] = flag.CurrentValue
-            elseif type(flag) == "table" and flag.CurrentOption ~= nil then
-                data[k] = flag.CurrentOption
-            elseif type(flag) == "table" and flag.CurrentKeybind ~= nil then
-                data[k] = flag.CurrentKeybind
-            end
-        end
-        local ok, encoded = pcall(function() return HttpSvc:JSONEncode(data) end)
-        if ok and encoded then
-            return pcall(function() writefile(configFile, encoded) end)
+-- =====================================================================
+-- INF JUMP / SPEED / CHARACTER RESPAWN
+-- =====================================================================
+local infJumpConn
+local function setupInfJump()
+    if infJumpConn then infJumpConn:Disconnect(); infJumpConn = nil end
+    if not BF.InfJump then return end
+    infJumpConn = UIS.JumpRequest:Connect(function()
+        local hum = getHum()
+        if hum then hum:ChangeState(Enum.HumanoidStateType.Jumping) end
+    end)
+end
+
+local function applySpeed()
+    local hum = getHum()
+    if not hum then return end
+    hum.WalkSpeed = BF.SpeedEnabled and BF.WalkSpeed or 16
+    hum.JumpPower = BF.JumpPower
+end
+
+player.CharacterAdded:Connect(function()
+    task.wait(0.6)
+    applySpeed()
+end)
+
+-- =====================================================================
+-- WEAPON / HAKI / DODGE / SKILL / KILL AURA
+-- =====================================================================
+local function equipWeapon()
+    local char = getChar()
+    local hum = getHum()
+    local bp = player:FindFirstChild("Backpack")
+    if not char or not hum or not bp then return end
+
+    local function matchesType(t)
+        if not t:IsA("Tool") then return false end
+        if BF.SelectWeapon == "Melee" then
+            return t.ToolTip == "Melee" or t.Name:find("Godhuman") or t.Name:find("Sanguine")
+                or t.Name:find("Dragon") or t.Name:find("Sharkman") or t.Name:find("Electric")
+                or t.Name:find("Death Step") or t.Name:find("Superhuman") or t.Name:find("Combat")
+                or t.Name:find("Dark Step") or t.Name:find("Water Kung Fu")
+        elseif BF.SelectWeapon == "Sword" then
+            return t.ToolTip == "Sword"
+        elseif BF.SelectWeapon == "Blox Fruit" then
+            return t.ToolTip == "Blox Fruit"
+        elseif BF.SelectWeapon == "Gun" then
+            return t.ToolTip == "Gun"
         end
         return false
     end
 
-    function UI:LoadConfiguration()
-        if not configFile or not readfile or not isfile then return false end
-        local okExists, exists = pcall(function() return isfile(configFile) end)
-        if not okExists or not exists then return false end
-        local okRead, raw = pcall(function() return readfile(configFile) end)
-        if not okRead or not raw then return false end
-        local okDec, data = pcall(function() return HttpSvc:JSONDecode(raw) end)
-        if not okDec or type(data) ~= "table" then return false end
-        for k, val in pairs(data) do
-            local flag = UI.Flags[k]
-            if flag and flag.Set then
-                pcall(function() flag:Set(val) end)
-            end
+    local equipped = char:FindFirstChildOfClass("Tool")
+    if equipped and matchesType(equipped) then return end
+
+    for _, t in ipairs(bp:GetChildren()) do
+        if matchesType(t) then
+            pcall(function() hum:EquipTool(t) end)
+            return
         end
-        return true
     end
+end
 
-    local notifyGui
-    local notifyList
-    local function ensureNotify()
-        if notifyGui and notifyGui.Parent then return notifyList end
-        notifyGui = new("ScreenGui", {
-            Name = "LKCUI_Notify",
-            ResetOnSpawn = false,
-            IgnoreGuiInset = true,
-            DisplayOrder = 2147483647,
-        }, ROOT)
-        table.insert(screenGuis, notifyGui)
-        notifyList = new("Frame", {
-            Name = "Stack",
-            Size = UDim2.new(0, 310, 1, -24),
-            Position = UDim2.new(1, -326, 0, 12),
-            BackgroundTransparency = 1,
-        }, notifyGui)
-        new("UIListLayout", {
-            SortOrder = Enum.SortOrder.LayoutOrder,
-            VerticalAlignment = Enum.VerticalAlignment.Top,
-            Padding = UDim.new(0, 8),
-        }, notifyList)
-        return notifyList
+local lastHaki = 0
+local function enableHaki()
+    if not BF.AutoHaki or tick() - lastHaki < 1.5 then return end
+    lastHaki = tick()
+    local char = getChar()
+    if char and not char:FindFirstChild("HasBuso") then
+        pcall(function() CommF:InvokeServer("Buso") end)
     end
+end
 
-    function UI:Notify(o)
-        o = o or {}
+local lastKen = 0
+local function enableKen()
+    if not BF.AutoKen or tick() - lastKen < 2 then return end
+    lastKen = tick()
+    if CommE then
+        pcall(function() CommE:FireServer("Ken", true) end)
+    end
+end
+
+local lastDodge = 0
+local function observationDodge()
+    if not BF.ObservationDodge then return end
+    local hum = getHum()
+    local hrp = getHRP()
+    if not hum or not hrp then return end
+    if hum.Health < hum.MaxHealth * 0.95 and tick() - lastDodge > 0.8 then
+        lastDodge = tick()
+        local dir = Vector3.new(math.random(-1, 1), 0, math.random(-1, 1))
+        if dir.Magnitude < 0.1 then dir = Vector3.new(1, 0, 0) end
+        hrp.CFrame = hrp.CFrame + dir.Unit * 18
+        if CommE then pcall(function() CommE:FireServer("Ken", true) end) end
+    end
+end
+
+local lastAttack = 0
+local function fastAttack()
+    if not BF.FastAttack then return end
+    if tick() - lastAttack < 0.06 then return end
+    lastAttack = tick()
+    pcall(function()
+        local char = getChar()
+        local tool = char and char:FindFirstChildOfClass("Tool")
+        if tool then tool:Activate() end
+        VirtualUser:CaptureController()
+        VirtualUser:ClickButton1(Vector2.new())
+    end)
+end
+
+local lastSkill = 0
+local skillKeys = {Enum.KeyCode.Z, Enum.KeyCode.X, Enum.KeyCode.C, Enum.KeyCode.V}
+local function autoSkill()
+    if not BF.AutoSkill then return end
+    if tick() - lastSkill < BF.AutoSkillDelay then return end
+    lastSkill = tick()
+    for _, keyCode in ipairs(skillKeys) do
         pcall(function()
-            local list = ensureNotify()
-            local duration = tonumber(o.Duration) or 4
-            local holder = new("Frame", {
-                Size = UDim2.new(1, 0, 0, 74),
-                BackgroundTransparency = 1,
-                ClipsDescendants = true,
-            }, list)
-            local card = new("Frame", {
-                Size = UDim2.new(1, 0, 1, 0),
-                Position = UDim2.new(1, 20, 0, 0),
-                BackgroundColor3 = theme.Bg,
-                BorderSizePixel = 0,
-            }, holder)
-            corner(card, 7)
-            stroke(card, theme.Stroke, 1, 0.15)
-            new("TextLabel", {
-                Size = UDim2.new(1, -20, 0, 22),
-                Position = UDim2.new(0, 10, 0, 6),
-                BackgroundTransparency = 1,
-                Text = tostring(o.Title or "Notify"),
-                TextColor3 = theme.AccentSoft,
-                TextXAlignment = Enum.TextXAlignment.Left,
-                Font = Enum.Font.SourceSansBold,
-                TextSize = 14,
-            }, card)
-            new("TextLabel", {
-                Size = UDim2.new(1, -20, 0, 36),
-                Position = UDim2.new(0, 10, 0, 26),
-                BackgroundTransparency = 1,
-                Text = tostring(o.Content or ""),
-                TextColor3 = theme.Text,
-                TextXAlignment = Enum.TextXAlignment.Left,
-                TextYAlignment = Enum.TextYAlignment.Top,
-                TextWrapped = true,
-                Font = Enum.Font.SourceSans,
-                TextSize = 12,
-            }, card)
-            local barBg = new("Frame", {
-                Size = UDim2.new(1, 0, 0, 3),
-                Position = UDim2.new(0, 0, 1, -3),
-                BackgroundColor3 = theme.Bar,
-                BorderSizePixel = 0,
-            }, card)
-            local bar = new("Frame", {
-                Size = UDim2.new(1, 0, 1, 0),
-                BackgroundColor3 = theme.Accent,
-                BorderSizePixel = 0,
-            }, barBg)
-            tween(card, 0.22, {Position = UDim2.new(0, 0, 0, 0)})
-            tween(bar, duration, {Size = UDim2.new(0, 0, 1, 0)})
-            task.delay(duration, function()
-                if not card or not card.Parent then return end
-                local tw = tween(card, 0.2, {Position = UDim2.new(1, 20, 0, 0)})
-                tw.Completed:Connect(function()
-                    pcall(function() holder:Destroy() end)
-                end)
-            end)
+            VirtualInputMgr:SendKeyEvent(true, keyCode, false, game)
+            task.wait(0.03)
+            VirtualInputMgr:SendKeyEvent(false, keyCode, false, game)
         end)
     end
+end
 
-    function UI:CreateWindow(o)
-        o = o or {}
-        local win = setmetatable({}, {__index = UI})
-        win.Name = o.Name or "Menu"
-        win.Tabs = {}
-        win.Visible = true
-
-        if o.ConfigurationSaving and o.ConfigurationSaving.Enabled then
-            local folder = tostring(o.ConfigurationSaving.FolderName or "LKCUI")
-            local file   = tostring(o.ConfigurationSaving.FileName or "config")
-            configFile   = folder .. "_" .. file .. ".json"
+local lastAura = 0
+local function autoKillAura()
+    if not BF.AutoKillAura then return end
+    if tick() - lastAura < 0.12 then return end
+    lastAura = tick()
+    local hrp = getHRP()
+    local enemies = workspace:FindFirstChild("Enemies")
+    if not hrp or not enemies then return end
+    for _, mob in ipairs(enemies:GetChildren()) do
+        local hum = mob:FindFirstChildOfClass("Humanoid")
+        local mhrp = mob:FindFirstChild("HumanoidRootPart")
+        if hum and hum.Health > 0 and mhrp then
+            if (hrp.Position - mhrp.Position).Magnitude < BF.KillAuraRadius then
+                equipWeapon()
+                fastAttack()
+                break
+            end
         end
+    end
+end
 
-        local root = new("ScreenGui", {
-            Name = "LKCUI_Root",
-            ResetOnSpawn = false,
-            IgnoreGuiInset = true,
-            DisplayOrder = 2147483600,
-        }, ROOT)
-        table.insert(screenGuis, root)
+-- =====================================================================
+-- AUTO CHEST (Cached scan to avoid workspace:GetDescendants lag)
+-- =====================================================================
+local chestCache = {}
+local lastChestScan = 0
+local lastChest = 0
 
-        local cam = workspace.CurrentCamera
-        local vp = cam and cam.ViewportSize or Vector2.new(1280, 720)
-        local winW = math.clamp(math.floor(o.Width or 440), 300, math.max(300, vp.X - 24))
-        local winH = math.clamp(math.floor(o.Height or 520), 280, math.max(280, vp.Y - 40))
+local function refreshChestCache()
+    chestCache = {}
+    local container = workspace:FindFirstChild("ChestModels") or workspace
+    for _, v in ipairs(container:GetDescendants()) do
+        if v:IsA("BasePart") and v.Name:lower():find("chest") then
+            table.insert(chestCache, v)
+        elseif v:IsA("Model") and (v.Name:lower():find("chest") or v.Name:lower() == "treasure") then
+            local root = v.PrimaryPart or v:FindFirstChildWhichIsA("BasePart")
+            if root then table.insert(chestCache, root) end
+        end
+    end
+end
 
-        local main = new("Frame", {
-            Name = "Main",
-            Size = UDim2.new(0, winW, 0, winH),
-            Position = UDim2.new(0.5, -math.floor(winW / 2), 0.5, -math.floor(winH / 2)),
-            BackgroundColor3 = theme.Bg,
-            BorderSizePixel = 0,
-            Active = true,
-            ClipsDescendants = true,
-        }, root)
-        corner(main, 9)
-        stroke(main, theme.Stroke, 1.2, 0.1)
+local function stepAutoChest()
+    if not BF.AutoChest then return end
+    if tick() - lastChest < BF.ChestDelay then return end
+    local hrp = getHRP()
+    if not hrp then return end
 
-        local top = new("Frame", {
-            Name = "TopBar",
-            Size = UDim2.new(1, 0, 0, 40),
-            BackgroundColor3 = theme.Top,
-            BorderSizePixel = 0,
-        }, main)
-        new("TextLabel", {
-            Size = UDim2.new(1, -120, 1, 0),
-            Position = UDim2.new(0, 12, 0, 0),
-            BackgroundTransparency = 1,
-            Text = win.Name,
-            TextColor3 = theme.AccentSoft,
-            TextXAlignment = Enum.TextXAlignment.Left,
-            Font = Enum.Font.SourceSansBold,
-            TextSize = 15,
-            TextTruncate = Enum.TextTruncate.AtEnd,
-        }, top)
+    if tick() - lastChestScan > 5 or #chestCache == 0 then
+        lastChestScan = tick()
+        refreshChestCache()
+    end
 
-        local minBtn = new("TextButton", {
-            Size = UDim2.new(0, 28, 0, 24),
-            Position = UDim2.new(1, -68, 0, 8),
-            BackgroundColor3 = Color3.fromRGB(78, 46, 132),
-            BorderSizePixel = 0,
-            Text = "-",
-            TextColor3 = Color3.new(1, 1, 1),
-            Font = Enum.Font.SourceSansBold,
-            TextSize = 17,
-            AutoButtonColor = false,
-        }, top)
-        corner(minBtn, 5)
+    for i = #chestCache, 1, -1 do
+        local part = chestCache[i]
+        if not part or not part.Parent then
+            table.remove(chestCache, i)
+        else
+            local d = (hrp.Position - part.Position).Magnitude
+            if d < BF.ChestRadius then
+                lastChest = tick()
+                tweenTo(CFrame.new(part.Position + Vector3.new(0, 2, 0)), 240)
+                if firetouchinterest then
+                    pcall(function()
+                        firetouchinterest(hrp, part, 0)
+                        task.wait(0.05)
+                        firetouchinterest(hrp, part, 1)
+                    end)
+                end
+                break
+            end
+        end
+    end
+end
 
-        local closeBtn = new("TextButton", {
-            Size = UDim2.new(0, 28, 0, 24),
-            Position = UDim2.new(1, -34, 0, 8),
-            BackgroundColor3 = theme.Danger,
-            BorderSizePixel = 0,
-            Text = "×",
-            TextColor3 = Color3.new(1, 1, 1),
-            Font = Enum.Font.SourceSansBold,
-            TextSize = 17,
-            AutoButtonColor = false,
-        }, top)
-        corner(closeBtn, 5)
+-- =====================================================================
+-- AUTO BUY
+-- =====================================================================
+local lastBuy = 0
+local function stepAutoBuy()
+    if not BF.AutoBuy then return end
+    if tick() - lastBuy < 3 then return end
+    lastBuy = tick()
+    if BF.AutoBuyBuso then pcall(function() CommF:InvokeServer("BuyHaki", "Buso") end) end
+    if BF.AutoBuyGeppo then pcall(function() CommF:InvokeServer("BuyHaki", "Geppo") end) end
+    if BF.AutoBuySoru then pcall(function() CommF:InvokeServer("BuyHaki", "Soru") end) end
+    if BF.AutoBuyKen then pcall(function() CommF:InvokeServer("KenTalk", "Buy") end) end
+    if BF.AutoRandomFruit then pcall(function() CommF:InvokeServer("Cousin", "Buy") end) end
+end
 
-        local tabBar = new("Frame", {
-            Size = UDim2.new(1, 0, 0, 34),
-            Position = UDim2.new(0, 0, 0, 40),
-            BackgroundColor3 = theme.Bar,
-            BorderSizePixel = 0,
-        }, main)
-        new("Frame", {
-            Size = UDim2.new(1, 0, 0, 1),
-            Position = UDim2.new(0, 0, 1, -1),
-            BackgroundColor3 = theme.StrokeDim,
-            BorderSizePixel = 0,
-        }, tabBar)
+-- =====================================================================
+-- FARM STEPS (Non-blocking per tick)
+-- =====================================================================
+local function getCurrentQuest()
+    local lvl = getLevel()
+    for _, q in ipairs(QuestData) do
+        if lvl >= q[1] and lvl <= q[2] then return q end
+    end
+    return QuestData[#QuestData]
+end
 
-        local tabScroll = new("ScrollingFrame", {
-            Size = UDim2.new(1, 0, 1, -1),
-            BackgroundTransparency = 1,
-            BorderSizePixel = 0,
-            ScrollBarThickness = 0,
-            CanvasSize = UDim2.new(0, 0, 0, 0),
-            AutomaticCanvasSize = Enum.AutomaticSize.X,
-            ScrollingDirection = Enum.ScrollingDirection.X,
-        }, tabBar)
-        new("UIListLayout", {
-            FillDirection = Enum.FillDirection.Horizontal,
-            Padding = UDim.new(0, 5),
-            SortOrder = Enum.SortOrder.LayoutOrder,
-            VerticalAlignment = Enum.VerticalAlignment.Center,
-        }, tabScroll)
-        new("UIPadding", {PaddingLeft = UDim.new(0, 6), PaddingRight = UDim.new(0, 6)}, tabScroll)
-
-        local content = new("Frame", {
-            Size = UDim2.new(1, 0, 1, -74),
-            Position = UDim2.new(0, 0, 0, 74),
-            BackgroundTransparency = 1,
-        }, main)
-
-        -- Kéo thả thanh title bar (không leak connection)
-        local dragging, dragInput, dragStart, startPos = false, nil, nil, nil
-        top.InputBegan:Connect(function(i)
-            if i.UserInputType == Enum.UserInputType.MouseButton1 or i.UserInputType == Enum.UserInputType.Touch then
-                dragging = true
-                dragInput = i
-                dragStart = i.Position
-                startPos = main.Position
+local function stepFarmLevel()
+    local q = getCurrentQuest()
+    if not q then return end
+    local questName, questId, mobName, mobCF = q[3], q[4], q[5], q[6]
+    if BF.AutoQuest then
+        pcall(function()
+            local questUI = player.PlayerGui:FindFirstChild("Main")
+            local questVisible = questUI and questUI:FindFirstChild("Quest") and questUI.Quest.Visible
+            if not questVisible then
+                CommF:InvokeServer("StartQuest", questName, questId)
             end
         end)
-        track(UIS.InputChanged:Connect(function(i)
-            if dragging and (i.UserInputType == Enum.UserInputType.MouseMovement or i.UserInputType == Enum.UserInputType.Touch) then
-                local d = i.Position - dragStart
-                main.Position = UDim2.new(startPos.X.Scale, startPos.X.Offset + d.X, startPos.Y.Scale, startPos.Y.Offset + d.Y)
-            end
-        end))
-        track(UIS.InputEnded:Connect(function(i)
-            if i == dragInput or i.UserInputType == Enum.UserInputType.MouseButton1 or i.UserInputType == Enum.UserInputType.Touch then
-                if i.UserInputState == Enum.UserInputState.End then
-                    dragging = false
-                    dragInput = nil
+    end
+    enableHaki()
+    enableKen()
+    equipWeapon()
+    applySpeed()
+
+    local hrp = getHRP()
+    if not hrp then return end
+
+    local target
+    local enemies = workspace:FindFirstChild("Enemies")
+    if enemies then
+        local bestD = 800
+        for _, mob in ipairs(enemies:GetChildren()) do
+            if mob.Name == mobName then
+                local hum = mob:FindFirstChildOfClass("Humanoid")
+                local mhrp = mob:FindFirstChild("HumanoidRootPart")
+                if hum and hum.Health > 0 and mhrp then
+                    local d = (hrp.Position - mhrp.Position).Magnitude
+                    if d < bestD then bestD = d; target = mob end
                 end
             end
-        end))
-
-        local function setVisible(v)
-            win.Visible = v
-            root.Enabled = v
         end
-
-        local minimized = false
-        minBtn.MouseButton1Click:Connect(function()
-            minimized = not minimized
-            tween(main, 0.18, {Size = minimized and UDim2.new(0, winW, 0, 40) or UDim2.new(0, winW, 0, winH)})
-            tabBar.Visible = not minimized
-            content.Visible = not minimized
-            minBtn.Text = minimized and "+" or "-"
-            tween(minBtn, 0.15, {BackgroundColor3 = minimized and theme.Success or Color3.fromRGB(78, 46, 132)})
-        end)
-        closeBtn.MouseButton1Click:Connect(function() setVisible(false) end)
-
-        -- Nút mắt nổi (kéo thả + tap toggle)
-        local eyeGui = new("ScreenGui", {
-            Name = "LKCUI_Eye",
-            ResetOnSpawn = false,
-            IgnoreGuiInset = true,
-            DisplayOrder = 2147483640,
-        }, ROOT)
-        table.insert(screenGuis, eyeGui)
-
-        local eye = new("TextButton", {
-            Size = UDim2.new(0, 44, 0, 44),
-            Position = UDim2.new(0, 16, 0.5, -22),
-            BackgroundColor3 = Color3.fromRGB(24, 18, 36),
-            BorderSizePixel = 0,
-            Text = "👁",
-            TextColor3 = theme.AccentSoft,
-            Font = Enum.Font.SourceSansBold,
-            TextSize = 21,
-            AutoButtonColor = false,
-        }, eyeGui)
-        corner(eye, 22)
-        stroke(eye, theme.Accent, 1.2, 0.1)
-
-        local eyeDrag, eyeMoved, eyeStart, eyePos = false, false, nil, nil
-        eye.InputBegan:Connect(function(i)
-            if i.UserInputType == Enum.UserInputType.MouseButton1 or i.UserInputType == Enum.UserInputType.Touch then
-                eyeDrag = true
-                eyeMoved = false
-                eyeStart = i.Position
-                eyePos = eye.Position
-            end
-        end)
-        track(UIS.InputChanged:Connect(function(i)
-            if eyeDrag and (i.UserInputType == Enum.UserInputType.MouseMovement or i.UserInputType == Enum.UserInputType.Touch) then
-                local d = i.Position - eyeStart
-                if d.Magnitude > 6 then eyeMoved = true end
-                eye.Position = UDim2.new(eyePos.X.Scale, eyePos.X.Offset + d.X, eyePos.Y.Scale, eyePos.Y.Offset + d.Y)
-            end
-        end))
-        track(UIS.InputEnded:Connect(function(i)
-            if eyeDrag and (i.UserInputType == Enum.UserInputType.MouseButton1 or i.UserInputType == Enum.UserInputType.Touch) then
-                eyeDrag = false
-                if not eyeMoved then setVisible(not win.Visible) end
-            end
-        end))
-
-        -- 3 ngón tay (mobile) & phím toggle (mặc định K)
-        local toggleKey = o.ToggleKey or Enum.KeyCode.K
-        local touches, threeLock = {}, false
-        local function countTouches()
-            local n = 0
-            for _ in pairs(touches) do n += 1 end
-            return n
-        end
-        track(UIS.TouchStarted:Connect(function(i)
-            touches[i] = true
-            if countTouches() >= 3 and not threeLock then
-                threeLock = true
-                setVisible(not win.Visible)
-            end
-        end))
-        track(UIS.TouchEnded:Connect(function(i)
-            touches[i] = nil
-            if countTouches() < 3 then threeLock = false end
-        end))
-        track(UIS.InputBegan:Connect(function(i, gp)
-            if not gp and i.KeyCode == toggleKey then
-                setVisible(not win.Visible)
-            end
-        end))
-
-        function win:Toggle()
-            setVisible(not win.Visible)
-        end
-
-        function win:CreateTab(name, icon)
-            local tab = setmetatable({}, {__index = UI})
-            tab.Name = name
-            tab.Window = self
-
-            local label = tostring(name)
-            if type(icon) == "string" and icon ~= "" then
-                label = icon .. " " .. label
-            end
-
-            local btn = new("TextButton", {
-                Size = UDim2.new(0, 0, 0, 24),
-                AutomaticSize = Enum.AutomaticSize.X,
-                BorderSizePixel = 0,
-                BackgroundColor3 = theme.Card,
-                Text = "  " .. label .. "  ",
-                TextColor3 = theme.SubText,
-                Font = Enum.Font.SourceSansBold,
-                TextSize = 12,
-                AutoButtonColor = false,
-            }, tabScroll)
-            corner(btn, 5)
-            tab.TabBtn = btn
-
-            local scroll = new("ScrollingFrame", {
-                Size = UDim2.new(1, 0, 1, 0),
-                BackgroundTransparency = 1,
-                BorderSizePixel = 0,
-                ScrollBarThickness = 3,
-                ScrollBarImageColor3 = theme.Accent,
-                CanvasSize = UDim2.new(0, 0, 0, 0),
-                AutomaticCanvasSize = Enum.AutomaticSize.Y,
-            }, content)
-            tab.Scroll = scroll
-            new("UIListLayout", {
-                SortOrder = Enum.SortOrder.LayoutOrder,
-                Padding = UDim.new(0, 6),
-            }, scroll)
-            new("UIPadding", {
-                PaddingTop = UDim.new(0, 8),
-                PaddingLeft = UDim.new(0, 8),
-                PaddingRight = UDim.new(0, 10),
-                PaddingBottom = UDim.new(0, 12),
-            }, scroll)
-            scroll.Visible = false
-
-            table.insert(self.Tabs, tab)
-            local function activate()
-                for _, t in ipairs(self.Tabs) do
-                    local active = (t == tab)
-                    t.Scroll.Visible = active
-                    tween(t.TabBtn, 0.14, {
-                        BackgroundColor3 = active and theme.Accent or theme.Card,
-                        TextColor3 = active and Color3.new(1, 1, 1) or theme.SubText,
-                    })
-                end
-            end
-            btn.MouseButton1Click:Connect(activate)
-            if #self.Tabs == 1 then
-                scroll.Visible = true
-                btn.BackgroundColor3 = theme.Accent
-                btn.TextColor3 = Color3.new(1, 1, 1)
-            end
-            return tab
-        end
-
-        return win
     end
 
-    function UI:CreateSection(text)
-        local lbl = new("TextLabel", {
-            Size = UDim2.new(1, 0, 0, 24),
-            BackgroundColor3 = Color3.fromRGB(30, 21, 44),
-            BorderSizePixel = 0,
-            Text = "  " .. tostring(text),
-            TextColor3 = theme.AccentSoft,
-            TextXAlignment = Enum.TextXAlignment.Left,
-            Font = Enum.Font.SourceSansBold,
-            TextSize = 12,
-        }, self.Scroll)
-        corner(lbl, 5)
-        stroke(lbl, theme.StrokeDim, 1, 0.25)
-        return makeHandle(lbl, {
-            Set = function(_, newText) lbl.Text = "  " .. tostring(newText) end,
-        })
+    if target and target:FindFirstChild("HumanoidRootPart") then
+        local eHRP = target.HumanoidRootPart
+        if (hrp.Position - eHRP.Position).Magnitude > 45 then
+            tweenTo(eHRP.CFrame * CFrame.new(0, 8, 4))
+        else
+            hrp.CFrame = eHRP.CFrame * CFrame.new(0, 6, 3.5)
+        end
+        bringMobs(eHRP.CFrame, mobName)
+        fastAttack()
+        autoSkill()
+    elseif (hrp.Position - mobCF.Position).Magnitude > 30 then
+        tweenTo(mobCF)
+    end
+end
+
+local function getNearestBoss()
+    local nearest, dist = nil, 5000
+    local hrp = getHRP()
+    local enemies = workspace:FindFirstChild("Enemies")
+    if not hrp or not enemies then return nil end
+    for _, mob in ipairs(enemies:GetChildren()) do
+        local hum = mob:FindFirstChildOfClass("Humanoid")
+        if hum and hum.Health > 0 and BossList[mob.Name] then
+            local mhrp = mob:FindFirstChild("HumanoidRootPart")
+            if mhrp then
+                local d = (hrp.Position - mhrp.Position).Magnitude
+                if d < dist then dist = d; nearest = mob end
+            end
+        end
+    end
+    return nearest
+end
+
+local function stepFarmBoss()
+    enableHaki()
+    enableKen()
+    equipWeapon()
+    local hrp = getHRP()
+    if not hrp then return end
+
+    local target = getNearestBoss()
+    local enemies = workspace:FindFirstChild("Enemies")
+    if BF.SelectedBoss ~= "Nearest" and enemies then
+        target = nil
+        for _, mob in ipairs(enemies:GetChildren()) do
+            if mob.Name == BF.SelectedBoss then
+                local hum = mob:FindFirstChildOfClass("Humanoid")
+                if hum and hum.Health > 0 then target = mob; break end
+            end
+        end
     end
 
-    function UI:CreateLabel(text)
-        local lbl = new("TextLabel", {
-            Size = UDim2.new(1, 0, 0, 20),
-            BackgroundTransparency = 1,
-            Text = "  " .. tostring(text),
-            TextColor3 = theme.SubText,
-            TextXAlignment = Enum.TextXAlignment.Left,
-            Font = Enum.Font.SourceSans,
-            TextSize = 12,
-            TextWrapped = true,
-            AutomaticSize = Enum.AutomaticSize.Y,
-        }, self.Scroll)
-        return makeHandle(lbl, {
-            Set = function(_, newText) lbl.Text = "  " .. tostring(newText) end,
-        })
-    end
-
-    function UI:CreateParagraph(o)
-        o = o or {}
-        local f = new("Frame", {
-            Size = UDim2.new(1, 0, 0, 0),
-            AutomaticSize = Enum.AutomaticSize.Y,
-            BackgroundColor3 = theme.Card,
-            BorderSizePixel = 0,
-        }, self.Scroll)
-        corner(f, 5)
-        stroke(f, theme.StrokeDim, 1, 0.35)
-        new("UIPadding", {
-            PaddingTop = UDim.new(0, 6),
-            PaddingBottom = UDim.new(0, 7),
-            PaddingLeft = UDim.new(0, 8),
-            PaddingRight = UDim.new(0, 8),
-        }, f)
-        new("UIListLayout", {
-            SortOrder = Enum.SortOrder.LayoutOrder,
-            Padding = UDim.new(0, 3),
-        }, f)
-        local titleLbl = new("TextLabel", {
-            Size = UDim2.new(1, 0, 0, 18),
-            BackgroundTransparency = 1,
-            Text = tostring(o.Title or ""),
-            TextColor3 = theme.Warn,
-            TextXAlignment = Enum.TextXAlignment.Left,
-            Font = Enum.Font.SourceSansBold,
-            TextSize = 12,
-        }, f)
-        local bodyLbl = new("TextLabel", {
-            Size = UDim2.new(1, 0, 0, 0),
-            AutomaticSize = Enum.AutomaticSize.Y,
-            BackgroundTransparency = 1,
-            Text = tostring(o.Content or ""),
-            TextColor3 = theme.Text,
-            TextWrapped = true,
-            TextXAlignment = Enum.TextXAlignment.Left,
-            Font = Enum.Font.SourceSans,
-            TextSize = 11,
-        }, f)
-        return makeHandle(f, {
-            Set = function(_, opts)
-                if type(opts) == "table" then
-                    if opts.Title ~= nil then titleLbl.Text = tostring(opts.Title) end
-                    if opts.Content ~= nil then bodyLbl.Text = tostring(opts.Content) end
-                end
-            end,
-        })
-    end
-
-    function UI:CreateToggle(o)
-        o = o or {}
-        local state = o.CurrentValue and true or false
-        local row = new("TextButton", {
-            Size = UDim2.new(1, 0, 0, 34),
-            BackgroundColor3 = theme.Card,
-            BorderSizePixel = 0,
-            Text = "",
-            AutoButtonColor = false,
-        }, self.Scroll)
-        corner(row, 5)
-        local st = stroke(row, state and theme.Accent or theme.StrokeDim, 1, 0.25)
-
-        new("TextLabel", {
-            Size = UDim2.new(1, -60, 1, 0),
-            Position = UDim2.new(0, 10, 0, 0),
-            BackgroundTransparency = 1,
-            Text = tostring(o.Name or "Toggle"),
-            TextColor3 = theme.Text,
-            TextXAlignment = Enum.TextXAlignment.Left,
-            Font = Enum.Font.SourceSans,
-            TextSize = 13,
-            TextTruncate = Enum.TextTruncate.AtEnd,
-        }, row)
-
-        local pill = new("Frame", {
-            Size = UDim2.new(0, 38, 0, 20),
-            Position = UDim2.new(1, -48, 0.5, -10),
-            BackgroundColor3 = state and theme.Accent or Color3.fromRGB(58, 48, 76),
-            BorderSizePixel = 0,
-        }, row)
-        corner(pill, 10)
-        local dot = new("Frame", {
-            Size = UDim2.new(0, 14, 0, 14),
-            Position = state and UDim2.new(1, -17, 0.5, -7) or UDim2.new(0, 3, 0.5, -7),
-            BackgroundColor3 = Color3.new(1, 1, 1),
-            BorderSizePixel = 0,
-        }, pill)
-        corner(dot, 7)
-
-        local handle
-        local function apply(val, silent)
-            state = val and true or false
-            handle.CurrentValue = state
-            tween(pill, 0.14, {BackgroundColor3 = state and theme.Accent or Color3.fromRGB(58, 48, 76)})
-            tween(dot, 0.14, {Position = state and UDim2.new(1, -17, 0.5, -7) or UDim2.new(0, 3, 0.5, -7)})
-            tween(st, 0.14, {Color = state and theme.Accent or theme.StrokeDim})
-            if not silent and o.Callback then
-                pcall(o.Callback, state)
-            end
+    if target and target:FindFirstChild("HumanoidRootPart") then
+        local tHRP = target.HumanoidRootPart
+        if (hrp.Position - tHRP.Position).Magnitude > 50 then
+            tweenTo(tHRP.CFrame * CFrame.new(0, 10, 4))
+        else
+            hrp.CFrame = tHRP.CFrame * CFrame.new(0, 8, 4)
         end
-
-        handle = makeHandle(row, {
-            CurrentValue = state,
-            Set = function(_, v, silent) apply(v, silent) end,
-            Get = function() return state end,
-        })
-        if o.Flag then UI.Flags[o.Flag] = handle end
-
-        row.MouseButton1Click:Connect(function() apply(not state, false) end)
-        return handle
-    end
-
-    function UI:CreateButton(o)
-        o = o or {}
-        local btn = new("TextButton", {
-            Size = UDim2.new(1, 0, 0, 34),
-            BackgroundColor3 = Color3.fromRGB(64, 42, 108),
-            BorderSizePixel = 0,
-            Text = "  " .. tostring(o.Name or "Button"),
-            TextColor3 = theme.Text,
-            TextXAlignment = Enum.TextXAlignment.Left,
-            Font = Enum.Font.SourceSansSemibold,
-            TextSize = 13,
-            AutoButtonColor = false,
-        }, self.Scroll)
-        corner(btn, 5)
-        stroke(btn, theme.Stroke, 1, 0.35)
-        btn.MouseEnter:Connect(function() tween(btn, 0.12, {BackgroundColor3 = Color3.fromRGB(84, 54, 140)}) end)
-        btn.MouseLeave:Connect(function() tween(btn, 0.12, {BackgroundColor3 = Color3.fromRGB(64, 42, 108)}) end)
-        btn.MouseButton1Click:Connect(function()
-            tween(btn, 0.08, {BackgroundColor3 = theme.Accent})
-            task.delay(0.1, function()
-                if btn and btn.Parent then tween(btn, 0.12, {BackgroundColor3 = Color3.fromRGB(64, 42, 108)}) end
-            end)
-            if o.Callback then pcall(o.Callback) end
-        end)
-        return makeHandle(btn, {
-            Set = function(_, newName) btn.Text = "  " .. tostring(newName) end,
-        })
-    end
-
-    function UI:CreateSlider(o)
-        o = o or {}
-        local range = o.Range or {0, 100}
-        local minV, maxV = range[1] or 0, range[2] or 100
-        local inc = o.Increment or 1
-        local suffix = o.Suffix or ""
-        local val = math.clamp(o.CurrentValue or minV, minV, maxV)
-
-        local function roundStep(v)
-            if inc <= 0 then return v end
-            local snapped = math.floor((v - minV) / inc + 0.5) * inc + minV
-            snapped = math.clamp(snapped, minV, maxV)
-            local dec = 0
-            local s = tostring(inc)
-            local dotPos = s:find("%.")
-            if dotPos then dec = #s - dotPos end
-            local mult = 10 ^ dec
-            return math.floor(snapped * mult + 0.5) / mult
-        end
-
-        local cont = new("Frame", {
-            Size = UDim2.new(1, 0, 0, 48),
-            BackgroundColor3 = theme.Card,
-            BorderSizePixel = 0,
-        }, self.Scroll)
-        corner(cont, 5)
-        stroke(cont, theme.StrokeDim, 1, 0.3)
-
-        local lbl = new("TextLabel", {
-            Size = UDim2.new(1, -16, 0, 18),
-            Position = UDim2.new(0, 8, 0, 4),
-            BackgroundTransparency = 1,
-            Text = tostring(o.Name or "Slider") .. ": " .. tostring(val) .. suffix,
-            TextColor3 = theme.Text,
-            TextXAlignment = Enum.TextXAlignment.Left,
-            Font = Enum.Font.SourceSans,
-            TextSize = 12,
-        }, cont)
-
-        local hitbox = new("TextButton", {
-            Size = UDim2.new(1, -16, 0, 22),
-            Position = UDim2.new(0, 8, 0, 22),
-            BackgroundTransparency = 1,
-            Text = "",
-            AutoButtonColor = false,
-        }, cont)
-        local trackBar = new("Frame", {
-            Size = UDim2.new(1, 0, 0, 6),
-            Position = UDim2.new(0, 0, 0.5, -3),
-            BackgroundColor3 = Color3.fromRGB(62, 50, 92),
-            BorderSizePixel = 0,
-        }, hitbox)
-        corner(trackBar, 3)
-
-        local pct0 = math.clamp((val - minV) / math.max(maxV - minV, 1e-6), 0, 1)
-        local fill = new("Frame", {
-            Size = UDim2.new(pct0, 0, 1, 0),
-            BackgroundColor3 = theme.Accent,
-            BorderSizePixel = 0,
-        }, trackBar)
-        corner(fill, 3)
-
-        local knob = new("Frame", {
-            Size = UDim2.new(0, 14, 0, 14),
-            AnchorPoint = Vector2.new(0.5, 0.5),
-            Position = UDim2.new(pct0, 0, 0.5, 0),
-            BackgroundColor3 = Color3.new(1, 1, 1),
-            BorderSizePixel = 0,
-            ZIndex = 2,
-        }, trackBar)
-        corner(knob, 7)
-
-        local handle
-        local function applyValue(v, silent)
-            v = roundStep(v)
-            val = v
-            handle.CurrentValue = v
-            local pct = math.clamp((v - minV) / math.max(maxV - minV, 1e-6), 0, 1)
-            lbl.Text = tostring(o.Name or "Slider") .. ": " .. tostring(v) .. suffix
-            fill.Size = UDim2.new(pct, 0, 1, 0)
-            knob.Position = UDim2.new(pct, 0, 0.5, 0)
-            if not silent and o.Callback then pcall(o.Callback, v) end
-        end
-
-        local dragging = false
-        local function updateFromX(x)
-            local abs, w = trackBar.AbsolutePosition.X, math.max(trackBar.AbsoluteSize.X, 1)
-            local pct = math.clamp((x - abs) / w, 0, 1)
-            applyValue(minV + (maxV - minV) * pct, false)
-        end
-        hitbox.InputBegan:Connect(function(i)
-            if i.UserInputType == Enum.UserInputType.MouseButton1 or i.UserInputType == Enum.UserInputType.Touch then
-                dragging = true
-                updateFromX(i.Position.X)
-            end
-        end)
-        track(UIS.InputChanged:Connect(function(i)
-            if dragging and (i.UserInputType == Enum.UserInputType.MouseMovement or i.UserInputType == Enum.UserInputType.Touch) then
-                updateFromX(i.Position.X)
-            end
-        end))
-        track(UIS.InputEnded:Connect(function(i)
-            if dragging and (i.UserInputType == Enum.UserInputType.MouseButton1 or i.UserInputType == Enum.UserInputType.Touch) then
-                dragging = false
-            end
-        end))
-
-        handle = makeHandle(cont, {
-            CurrentValue = val,
-            Set = function(_, v, silent) applyValue(tonumber(v) or minV, silent) end,
-            Get = function() return val end,
-        })
-        if o.Flag then UI.Flags[o.Flag] = handle end
-        return handle
-    end
-
-    function UI:CreateDropdown(o)
-        o = o or {}
-        local options = o.Options or {}
-        local multi = o.MultipleOptions and true or false
-        local selected = multi
-            and (type(o.CurrentOption) == "table" and table.clone(o.CurrentOption) or {})
-            or (o.CurrentOption or options[1] or "")
-
-        local cont = new("Frame", {
-            Size = UDim2.new(1, 0, 0, 34),
-            BackgroundColor3 = theme.Card,
-            BorderSizePixel = 0,
-            ClipsDescendants = true,
-        }, self.Scroll)
-        corner(cont, 5)
-        local st = stroke(cont, theme.StrokeDim, 1, 0.25)
-
-        local function displayText()
-            if multi then
-                return #selected > 0 and table.concat(selected, ", ") or "None"
-            end
-            return tostring(selected)
-        end
-
-        local header = new("TextButton", {
-            Size = UDim2.new(1, 0, 0, 34),
-            BackgroundTransparency = 1,
-            Text = "  " .. tostring(o.Name or "Dropdown") .. ": " .. displayText(),
-            TextColor3 = theme.Text,
-            TextXAlignment = Enum.TextXAlignment.Left,
-            Font = Enum.Font.SourceSans,
-            TextSize = 13,
-            TextTruncate = Enum.TextTruncate.AtEnd,
-            AutoButtonColor = false,
-        }, cont)
-
-        local arrow = new("TextLabel", {
-            Size = UDim2.new(0, 24, 0, 34),
-            Position = UDim2.new(1, -28, 0, 0),
-            BackgroundTransparency = 1,
-            Text = "▾",
-            TextColor3 = theme.AccentSoft,
-            Font = Enum.Font.SourceSansBold,
-            TextSize = 14,
-        }, cont)
-
-        local listScroll = new("ScrollingFrame", {
-            Size = UDim2.new(1, -10, 0, 0),
-            Position = UDim2.new(0, 5, 0, 36),
-            BackgroundTransparency = 1,
-            BorderSizePixel = 0,
-            ScrollBarThickness = 2,
-            ScrollBarImageColor3 = theme.Accent,
-            CanvasSize = UDim2.new(0, 0, 0, 0),
-            AutomaticCanvasSize = Enum.AutomaticSize.Y,
-        }, cont)
-        new("UIListLayout", {
-            Padding = UDim.new(0, 3),
-            SortOrder = Enum.SortOrder.LayoutOrder,
-        }, listScroll)
-
-        local open = false
-        local handle
-
-        local function isSelected(opt)
-            if not multi then return selected == opt end
-            for _, v in ipairs(selected) do
-                if v == opt then return true end
-            end
-            return false
-        end
-
-        local function listHeight()
-            return math.min(#options, 5) * 29 + 6
-        end
-
-        local function setOpen(v)
-            open = v
-            arrow.Text = open and "▴" or "▾"
-            local lh = open and listHeight() or 0
-            listScroll.Size = UDim2.new(1, -10, 0, lh)
-            tween(cont, 0.16, {Size = UDim2.new(1, 0, 0, open and (38 + lh) or 34)})
-            tween(st, 0.14, {Color = open and theme.Accent or theme.StrokeDim})
-        end
-
-        local function rebuild()
-            for _, ch in ipairs(listScroll:GetChildren()) do
-                if ch:IsA("TextButton") then ch:Destroy() end
-            end
-            for _, opt in ipairs(options) do
-                local active = isSelected(opt)
-                local item = new("TextButton", {
-                    Size = UDim2.new(1, 0, 0, 26),
-                    BackgroundColor3 = active and theme.Accent or theme.CardHover,
-                    BorderSizePixel = 0,
-                    Text = "  " .. tostring(opt),
-                    TextColor3 = Color3.new(1, 1, 1),
-                    TextXAlignment = Enum.TextXAlignment.Left,
-                    Font = Enum.Font.SourceSans,
-                    TextSize = 12,
-                    AutoButtonColor = false,
-                }, listScroll)
-                corner(item, 4)
-                item.MouseButton1Click:Connect(function()
-                    if multi then
-                        local idx
-                        for i, v in ipairs(selected) do
-                            if v == opt then idx = i; break end
-                        end
-                        if idx then table.remove(selected, idx) else table.insert(selected, opt) end
-                        handle.CurrentOption = selected
-                        header.Text = "  " .. tostring(o.Name or "Dropdown") .. ": " .. displayText()
-                        rebuild()
-                        if o.Callback then pcall(o.Callback, selected) end
-                    else
-                        selected = opt
-                        handle.CurrentOption = selected
-                        header.Text = "  " .. tostring(o.Name or "Dropdown") .. ": " .. displayText()
-                        rebuild()
-                        setOpen(false)
-                        if o.Callback then pcall(o.Callback, opt) end
+        fastAttack()
+        autoSkill()
+    elseif BF.SelectedBoss ~= "Nearest" and BossList[BF.SelectedBoss] then
+        tweenTo(BossList[BF.SelectedBoss])
+        if BF.AutoBossHop then
+            pcall(function()
+                local req = game:HttpGet("https://games.roblox.com/v1/games/"..PlaceId.."/servers/Public?sortOrder=Asc&limit=100")
+                local data = HttpService:JSONDecode(req)
+                for _, s in ipairs(data.data) do
+                    if s.playing < s.maxPlayers and s.id ~= game.JobId then
+                        TeleportService:TeleportToPlaceInstance(PlaceId, s.id, player)
+                        return
                     end
-                end)
-            end
-        end
-
-        header.MouseButton1Click:Connect(function() setOpen(not open) end)
-
-        handle = makeHandle(cont, {
-            CurrentOption = selected,
-            Refresh = function(_, newOptions, newCurrent)
-                options = newOptions or {}
-                if newCurrent ~= nil then selected = newCurrent end
-                handle.CurrentOption = selected
-                header.Text = "  " .. tostring(o.Name or "Dropdown") .. ": " .. displayText()
-                rebuild()
-                if open then setOpen(true) end
-            end,
-            Set = function(_, val, silent)
-                selected = val
-                handle.CurrentOption = selected
-                header.Text = "  " .. tostring(o.Name or "Dropdown") .. ": " .. displayText()
-                rebuild()
-                if not silent and o.Callback then pcall(o.Callback, selected) end
-            end,
-            Get = function() return selected end,
-        })
-        if o.Flag then UI.Flags[o.Flag] = handle end
-        rebuild()
-        return handle
-    end
-
-    function UI:CreateInput(o)
-        o = o or {}
-        local hasTitle = (o.Name ~= nil and o.Name ~= "")
-        local cont = new("Frame", {
-            Size = UDim2.new(1, 0, 0, hasTitle and 52 or 36),
-            BackgroundColor3 = theme.Card,
-            BorderSizePixel = 0,
-        }, self.Scroll)
-        corner(cont, 5)
-        local st = stroke(cont, theme.StrokeDim, 1, 0.3)
-
-        if hasTitle then
-            new("TextLabel", {
-                Size = UDim2.new(1, -16, 0, 16),
-                Position = UDim2.new(0, 8, 0, 4),
-                BackgroundTransparency = 1,
-                Text = tostring(o.Name),
-                TextColor3 = theme.SubText,
-                TextXAlignment = Enum.TextXAlignment.Left,
-                Font = Enum.Font.SourceSansBold,
-                TextSize = 11,
-            }, cont)
-        end
-
-        local box = new("TextBox", {
-            Size = UDim2.new(1, -16, 0, 26),
-            Position = UDim2.new(0, 8, 0, hasTitle and 21 or 5),
-            BackgroundColor3 = Color3.fromRGB(22, 18, 32),
-            BorderSizePixel = 0,
-            Text = tostring(o.CurrentValue or ""),
-            PlaceholderText = tostring(o.PlaceholderText or ""),
-            PlaceholderColor3 = Color3.fromRGB(130, 115, 165),
-            TextColor3 = theme.Text,
-            Font = Enum.Font.SourceSans,
-            TextSize = 13,
-            TextXAlignment = Enum.TextXAlignment.Left,
-            ClearTextOnFocus = false,
-        }, cont)
-        corner(box, 4)
-        new("UIPadding", {PaddingLeft = UDim.new(0, 6), PaddingRight = UDim.new(0, 6)}, box)
-
-        local handle
-        box.Focused:Connect(function() tween(st, 0.12, {Color = theme.Accent}) end)
-        box.FocusLost:Connect(function()
-            tween(st, 0.12, {Color = theme.StrokeDim})
-            local txt = box.Text
-            handle.CurrentValue = txt
-            if o.Callback then pcall(o.Callback, txt) end
-            if o.RemoveTextAfterFocusLost then box.Text = "" end
-        end)
-
-        handle = makeHandle(cont, {
-            CurrentValue = tostring(o.CurrentValue or ""),
-            Set = function(_, v, silent)
-                local txt = tostring(v or "")
-                box.Text = txt
-                handle.CurrentValue = txt
-                if not silent and o.Callback then pcall(o.Callback, txt) end
-            end,
-            Get = function() return box.Text end,
-        })
-        if o.Flag then UI.Flags[o.Flag] = handle end
-        return handle
-    end
-
-    function UI:CreateKeybind(o)
-        o = o or {}
-        local keyName = tostring(o.CurrentKeybind or "None")
-        local listening = false
-
-        local btn = new("TextButton", {
-            Size = UDim2.new(1, 0, 0, 32),
-            BackgroundColor3 = theme.Card,
-            BorderSizePixel = 0,
-            Text = "  " .. tostring(o.Name or "Keybind") .. ":  " .. keyName,
-            TextColor3 = theme.Text,
-            TextXAlignment = Enum.TextXAlignment.Left,
-            Font = Enum.Font.SourceSans,
-            TextSize = 13,
-            AutoButtonColor = false,
-        }, self.Scroll)
-        corner(btn, 5)
-        local st = stroke(btn, theme.StrokeDim, 1, 0.25)
-
-        local handle
-        local function refreshText()
-            btn.Text = "  " .. tostring(o.Name or "Keybind") .. ":  " .. (listening and "[...]" or keyName)
-            tween(st, 0.12, {Color = listening and theme.Accent or theme.StrokeDim})
-        end
-
-        btn.MouseButton1Click:Connect(function()
-            listening = true
-            refreshText()
-        end)
-
-        track(UIS.InputBegan:Connect(function(i, gp)
-            if listening then
-                if i.UserInputType == Enum.UserInputType.Keyboard then
-                    if i.KeyCode == Enum.KeyCode.Escape or i.KeyCode == Enum.KeyCode.Backspace then
-                        keyName = "None"
-                    else
-                        keyName = i.KeyCode.Name
-                    end
-                    listening = false
-                    handle.CurrentKeybind = keyName
-                    refreshText()
                 end
+            end)
+        end
+    end
+end
+
+local function stepFarmSeaBeast()
+    enableHaki()
+    enableKen()
+    equipWeapon()
+    local hrp = getHRP()
+    if not hrp then return end
+
+    local sbFolder = workspace:FindFirstChild("SeaBeasts") or workspace
+    for _, v in ipairs(sbFolder:GetChildren()) do
+        if v.Name:find("SeaBeast") or v.Name:find("Sea Beast") then
+            local hum = v:FindFirstChildOfClass("Humanoid")
+            local vhrp = v:FindFirstChild("HumanoidRootPart")
+            if hum and hum.Health > 0 and vhrp then
+                hrp.CFrame = vhrp.CFrame * CFrame.new(0, 25, 15)
+                fastAttack()
+                autoSkill()
                 return
             end
-            if not gp and keyName ~= "None" and i.UserInputType == Enum.UserInputType.Keyboard and i.KeyCode.Name == keyName then
-                if o.Callback then pcall(o.Callback, keyName) end
-            end
-        end))
+        end
+    end
+end
 
-        handle = makeHandle(btn, {
-            CurrentKeybind = keyName,
-            Set = function(_, k)
-                keyName = tostring(k or "None")
-                handle.CurrentKeybind = keyName
-                refreshText()
-            end,
-            Get = function() return keyName end,
-        })
-        if o.Flag then UI.Flags[o.Flag] = handle end
-        return handle
+local function stepFarmMaterial()
+    enableHaki()
+    equipWeapon()
+    local hrp = getHRP()
+    local enemies = workspace:FindFirstChild("Enemies")
+    if not hrp or not enemies then return end
+
+    local list = MaterialMobs[BF.SelectedMaterial] or {}
+    local target
+    for _, mob in ipairs(enemies:GetChildren()) do
+        for _, name in ipairs(list) do
+            if mob.Name == name then
+                local hum = mob:FindFirstChildOfClass("Humanoid")
+                if hum and hum.Health > 0 then target = mob; break end
+            end
+        end
+        if target then break end
     end
 
-    return UI
-end)()
--- ================= HẾT UI NỘI BỘ v2 =================
+    if target and target:FindFirstChild("HumanoidRootPart") then
+        local tHRP = target.HumanoidRootPart
+        hrp.CFrame = tHRP.CFrame * CFrame.new(0, 6, 3.5)
+        bringMobs(tHRP.CFrame, target.Name)
+        fastAttack()
+        autoSkill()
+    end
+end
+
+local function stepFarmMastery()
+    if BF.AutoFarm and BF.FarmMode == "Level" then return end
+    equipWeapon()
+    enableHaki()
+    local hrp = getHRP()
+    local enemies = workspace:FindFirstChild("Enemies")
+    if not hrp or not enemies then return end
+
+    local best, bestD = nil, 400
+    for _, mob in ipairs(enemies:GetChildren()) do
+        local hum = mob:FindFirstChildOfClass("Humanoid")
+        local mhrp = mob:FindFirstChild("HumanoidRootPart")
+        if hum and hum.Health > 0 and mhrp then
+            local d = (hrp.Position - mhrp.Position).Magnitude
+            if d < bestD then bestD = d; best = mob end
+        end
+    end
+    if best and best:FindFirstChild("HumanoidRootPart") then
+        hrp.CFrame = best.HumanoidRootPart.CFrame * CFrame.new(0, 6, 3.5)
+        bringMobs(best.HumanoidRootPart.CFrame, best.Name)
+        fastAttack()
+        autoSkill()
+    end
+end
+
+-- =====================================================================
+-- AUTO RAID / TRIAL / RACE / AWAKEN
+-- =====================================================================
+local lastRaidStart = 0
+local function stepAutoRaid()
+    if tick() - lastRaidStart > 4 then
+        lastRaidStart = tick()
+        pcall(function() CommF:InvokeServer("RaidsNpc", "Start") end)
+    end
+    if not BF.AutoRaidKill then return end
+    local hrp = getHRP()
+    local enemies = workspace:FindFirstChild("Enemies")
+    if not hrp or not enemies then return end
+    for _, mob in ipairs(enemies:GetChildren()) do
+        local hum = mob:FindFirstChildOfClass("Humanoid")
+        local mhrp = mob:FindFirstChild("HumanoidRootPart")
+        if hum and hum.Health > 0 and mhrp then
+            hrp.CFrame = mhrp.CFrame * CFrame.new(0, 8, 4)
+            equipWeapon()
+            fastAttack()
+            autoSkill()
+            break
+        end
+    end
+end
+
+local lastTrialStart = 0
+local function stepAutoTrial()
+    if tick() - lastTrialStart > 3 then
+        lastTrialStart = tick()
+        pcall(function() CommF:InvokeServer("StartTrial") end)
+    end
+    local hrp = getHRP()
+    local enemies = workspace:FindFirstChild("Enemies")
+    if not hrp or not enemies then return end
+    for _, mob in ipairs(enemies:GetChildren()) do
+        local hum = mob:FindFirstChildOfClass("Humanoid")
+        local mhrp = mob:FindFirstChild("HumanoidRootPart")
+        if hum and hum.Health > 0 and mhrp and (hrp.Position - mhrp.Position).Magnitude < 500 then
+            hrp.CFrame = mhrp.CFrame * CFrame.new(0, 6, 3.5)
+            equipWeapon()
+            fastAttack()
+            autoSkill()
+            break
+        end
+    end
+end
+
+local lastRace = 0
+local function stepAutoRace()
+    if tick() - lastRace < 2 then return end
+    lastRace = tick()
+    pcall(function() CommF:InvokeServer("RaceV4") end)
+end
+
+local lastAwaken = 0
+local function stepAutoAwaken()
+    if tick() - lastAwaken < 2 then return end
+    lastAwaken = tick()
+    pcall(function() CommF:InvokeServer("Awakener", "Awaken") end)
+end
+
+-- =====================================================================
+-- FRUIT NOTIFIER / SNIPER / STORE / SERVER HOP
+-- =====================================================================
+local function storeAllFruit()
+    if not BF.AutoStoreInventory then return end
+    pcall(function() CommF:InvokeServer("StoreAllFruit") end)
+    local bp = player:FindFirstChild("Backpack")
+    if bp then
+        for _, t in ipairs(bp:GetChildren()) do
+            if t:IsA("Tool") and t.Name:lower():find("fruit") then
+                local orig = t:GetAttribute("OriginalName") or t.Name:gsub(" Fruit", "")
+                pcall(function() CommF:InvokeServer("StoreFruit", orig, t) end)
+            end
+        end
+    end
+end
+
+local lastFruitSet = {}
+local lastNotify = 0
+local function fruitNotifier()
+    if not BF.FruitNotifier then return end
+    local now = tick()
+    local current = {}
+    for _, v in ipairs(workspace:GetChildren()) do
+        if v:IsA("Tool") and v.Name:lower():find("fruit") then
+            current[v] = true
+            if not lastFruitSet[v] and now - lastNotify > BF.FruitNotifyCooldown then
+                lastNotify = now
+                pcall(function()
+                    Rayfield:Notify({Title = "Fruit Spawn", Content = v.Name, Duration = 5})
+                end)
+            end
+        end
+    end
+    lastFruitSet = current
+end
+
+local lastSniper = 0
+local function advancedFruitSniper()
+    if not BF.AdvancedFruitSniper then return end
+    if tick() - lastSniper < 0.8 then return end
+    lastSniper = tick()
+    local hrp = getHRP()
+    if not hrp then return end
+    for _, v in ipairs(workspace:GetChildren()) do
+        if v:IsA("Tool") and v:FindFirstChild("Handle") and v.Name:lower():find("fruit") then
+            local d = (hrp.Position - v.Handle.Position).Magnitude
+            if d < BF.SniperRange then
+                pcall(function()
+                    Rayfield:Notify({Title = "Fruit Sniper", Content = v.Name .. " | " .. math.floor(d) .. "m", Duration = 4})
+                end)
+                tweenTo(v.Handle.CFrame)
+                if BF.AutoStoreFruit then
+                    task.wait(0.4)
+                    storeAllFruit()
+                end
+                break
+            end
+        end
+    end
+end
+
+local function serverHop(lowPlayer)
+    local ok, req = pcall(function()
+        return game:HttpGet("https://games.roblox.com/v1/games/"..PlaceId.."/servers/Public?sortOrder=Asc&limit=100")
+    end)
+    if not ok then return end
+    local ok2, data = pcall(function() return HttpService:JSONDecode(req) end)
+    if not ok2 or not data or not data.data then return end
+    local servers = {}
+    for _, s in ipairs(data.data) do
+        if s.playing < s.maxPlayers and s.id ~= game.JobId then
+            table.insert(servers, {id = s.id, playing = s.playing})
+        end
+    end
+    if #servers == 0 then return end
+    if lowPlayer then
+        table.sort(servers, function(a, b) return a.playing < b.playing end)
+        TeleportService:TeleportToPlaceInstance(PlaceId, servers[1].id, player)
+    else
+        TeleportService:TeleportToPlaceInstance(PlaceId, servers[math.random(1, #servers)].id, player)
+    end
+end
+
+-- =====================================================================
+-- ESP (2D Line/Box on ScreenGui + Billboard/Highlight + dead cleanup)
+-- =====================================================================
+local ESP_Entries = {}
+
+local function destroyESPEntry(model)
+    local d = ESP_Entries[model]
+    if not d then return end
+    pcall(function() d.Billboard:Destroy() end)
+    pcall(function() d.Line:Destroy() end)
+    pcall(function() d.Box:Destroy() end)
+    pcall(function() if d.HL then d.HL:Destroy() end end)
+    ESP_Entries[model] = nil
+end
+
+local function ensureESPEntry(model)
+    if ESP_Entries[model] then return ESP_Entries[model] end
+    local d = {}
+
+    local bb = Instance.new("BillboardGui")
+    bb.Size = UDim2.new(0, 140, 0, 44)
+    bb.StudsOffset = Vector3.new(0, 3, 0)
+    bb.AlwaysOnTop = true
+    bb.Enabled = false
+    bb.Parent = ESPFolder
+
+    local nl = Instance.new("TextLabel")
+    nl.Size = UDim2.new(1, 0, 0, 18)
+    nl.BackgroundTransparency = 1
+    nl.TextColor3 = Color3.fromRGB(255, 80, 80)
+    nl.TextStrokeTransparency = 0.25
+    nl.Font = Enum.Font.GothamBold
+    nl.TextSize = 13
+    nl.Parent = bb
+
+    local dl = Instance.new("TextLabel")
+    dl.Size = UDim2.new(1, 0, 0, 14)
+    dl.Position = UDim2.new(0, 0, 0, 17)
+    dl.BackgroundTransparency = 1
+    dl.TextColor3 = Color3.fromRGB(255, 255, 0)
+    dl.TextStrokeTransparency = 0.25
+    dl.Font = Enum.Font.Gotham
+    dl.TextSize = 11
+    dl.Parent = bb
+
+    d.Billboard, d.NameLbl, d.DistLbl = bb, nl, dl
+
+    local line = Instance.new("Frame")
+    line.AnchorPoint = Vector2.new(0.5, 0.5)
+    line.BackgroundColor3 = Color3.fromRGB(255, 0, 0)
+    line.BorderSizePixel = 0
+    line.Size = UDim2.new(0, 0, 0, 2)
+    line.Visible = false
+    line.Parent = ESP2DGui
+    d.Line = line
+
+    local box = Instance.new("Frame")
+    box.BackgroundTransparency = 1
+    box.BorderSizePixel = 1
+    box.BorderColor3 = Color3.fromRGB(0, 255, 255)
+    box.Size = UDim2.new(0, 0, 0, 0)
+    box.Visible = false
+    box.Parent = ESP2DGui
+    d.Box = box
+
+    pcall(function()
+        local hl = Instance.new("Highlight")
+        hl.FillTransparency = 0.65
+        hl.OutlineColor = Color3.fromRGB(255, 255, 255)
+        hl.DepthMode = Enum.HighlightDepthMode.AlwaysOnTop
+        hl.Enabled = false
+        hl.Parent = ESPFolder
+        d.HL = hl
+    end)
+
+    ESP_Entries[model] = d
+    return d
+end
+
+local function updateESP()
+    local cam = workspace.CurrentCamera
+    if not cam then return end
+    local camPos = cam.CFrame.Position
+    local vp = cam.ViewportSize
+    local from = Vector2.new(vp.X / 2, vp.Y)
+
+    local targets = {}
+    if BF.ESP then
+        if BF.ESP_Player then
+            for _, plr in ipairs(Players:GetPlayers()) do
+                if plr ~= player and plr.Character then
+                    targets[plr.Character] = {color = Color3.fromRGB(255, 80, 80), text = plr.Name}
+                end
+            end
+        end
+        local enemies = workspace:FindFirstChild("Enemies")
+        if enemies then
+            for _, mob in ipairs(enemies:GetChildren()) do
+                local hum = mob:FindFirstChildOfClass("Humanoid")
+                if hum and hum.Health > 0 then
+                    if BF.ESP_Boss and BossList[mob.Name] then
+                        targets[mob] = {color = Color3.fromRGB(255, 40, 40), text = "[BOSS] "..mob.Name}
+                    elseif BF.ESP_Mob then
+                        targets[mob] = {color = Color3.fromRGB(80, 255, 120), text = mob.Name}
+                    end
+                end
+            end
+        end
+        if BF.ESP_Fruit then
+            for _, v in ipairs(workspace:GetChildren()) do
+                if v:IsA("Tool") and v:FindFirstChild("Handle") and v.Name:lower():find("fruit") then
+                    targets[v] = {color = Color3.fromRGB(255, 220, 40), text = v.Name}
+                end
+            end
+        end
+    end
+
+    for model, info in pairs(targets) do
+        local d = ensureESPEntry(model)
+        d.NameLbl.Text = info.text
+        d.NameLbl.TextColor3 = info.color
+        local part = model:FindFirstChild("HumanoidRootPart") or model:FindFirstChild("Handle") or model:FindFirstChild("Head")
+        if part then
+            local dist = (camPos - part.Position).Magnitude
+            if dist <= BF.ESPMaxDist then
+                d.Billboard.Enabled = true
+                d.Billboard.Adornee = part
+                d.DistLbl.Text = string.format("%dm", math.floor(dist))
+
+                local sp, onS = cam:WorldToViewportPoint(part.Position)
+                if onS and sp.Z > 0 then
+                    if BF.ESPLine then
+                        local to = Vector2.new(sp.X, sp.Y)
+                        local delta = to - from
+                        local mid = (from + to) / 2
+                        d.Line.Position = UDim2.fromOffset(mid.X, mid.Y)
+                        d.Line.Size = UDim2.new(0, delta.Magnitude, 0, 2)
+                        d.Line.Rotation = math.deg(math.atan2(delta.Y, delta.X))
+                        d.Line.BackgroundColor3 = info.color
+                        d.Line.Visible = true
+                    else
+                        d.Line.Visible = false
+                    end
+                    if BF.ESPBox then
+                        local h = math.clamp(2200 / math.max(dist, 1), 16, 120)
+                        local w = h * 0.65
+                        d.Box.Position = UDim2.fromOffset(sp.X - w / 2, sp.Y - h / 2)
+                        d.Box.Size = UDim2.new(0, w, 0, h)
+                        d.Box.BorderColor3 = info.color
+                        d.Box.Visible = true
+                    else
+                        d.Box.Visible = false
+                    end
+                else
+                    d.Line.Visible = false
+                    d.Box.Visible = false
+                end
+
+                if d.HL then
+                    d.HL.Enabled = BF.ESPHighlight
+                    d.HL.Adornee = model
+                    d.HL.FillColor = info.color
+                end
+            else
+                d.Billboard.Enabled = false
+                d.Line.Visible = false
+                d.Box.Visible = false
+                if d.HL then d.HL.Enabled = false end
+            end
+        end
+    end
+
+    for model, d in pairs(ESP_Entries) do
+        if not model or not model.Parent then
+            destroyESPEntry(model)
+        elseif not targets[model] then
+            d.Billboard.Enabled = false
+            d.Line.Visible = false
+            d.Box.Visible = false
+            if d.HL then d.HL.Enabled = false end
+        end
+    end
+end
+
+-- =====================================================================
+-- FOV CIRCLE
+-- =====================================================================
+local fovGui = Instance.new("ScreenGui")
+fovGui.Name = "BF_FOV"
+fovGui.ResetOnSpawn = false
+fovGui.IgnoreGuiInset = true
+fovGui.DisplayOrder = 2147483500
+fovGui.Parent = CoreGui
+
+local fovCircle = Instance.new("Frame")
+fovCircle.AnchorPoint = Vector2.new(0.5, 0.5)
+fovCircle.Position = UDim2.new(0.5, 0, 0.5, 0)
+fovCircle.BackgroundTransparency = 1
+fovCircle.BorderSizePixel = 2
+fovCircle.BorderColor3 = Color3.fromRGB(255, 100, 0)
+fovCircle.Visible = false
+fovCircle.Parent = fovGui
+pcall(function()
+    local c = Instance.new("UICorner")
+    c.CornerRadius = UDim.new(1, 0)
+    c.Parent = fovCircle
+end)
+
+local function updateFOVCircle()
+    local size = BF.AimbotFOV * 2
+    fovCircle.Size = UDim2.fromOffset(size, size)
+    fovCircle.Visible = BF.ShowFOV and BF.Aimbot
+end
+updateFOVCircle()
+
+-- =====================================================================
+-- STATS / LAG FIX / FULLBRIGHT / WATER WALK / ANTI-CHEAT SOFT
+-- =====================================================================
+local function autoStats()
+    if not BF.AutoStats then return end
+    local ok, points = pcall(function() return player.Data.Points.Value end)
+    if ok and points and points > 0 then
+        pcall(function() CommF:InvokeServer("AddPoint", BF.StatPriority, points) end)
+    end
+end
+
+local function superLagFix()
+    if not BF.SuperLagFix then return end
+    for _, v in ipairs(workspace:GetDescendants()) do
+        if v:IsA("ParticleEmitter") or v:IsA("Trail") or v:IsA("Smoke") or v:IsA("Fire") or v:IsA("Sparkles") then
+            v.Enabled = false
+        end
+    end
+    Lighting.GlobalShadows = false
+    Lighting.FogEnd = 9e9
+    pcall(function() settings().Rendering.QualityLevel = Enum.QualityLevel.Level01 end)
+end
+
+local function applyFullbright()
+    if BF.Fullbright then
+        Lighting.Brightness = 2
+        Lighting.ClockTime = 14
+        Lighting.FogEnd = 100000
+        Lighting.GlobalShadows = false
+    end
+end
+
+local function applyWalkOnWater()
+    pcall(function()
+        local map = workspace:FindFirstChild("Map")
+        local water = map and map:FindFirstChild("WaterBase-Plane")
+        if water and water:IsA("BasePart") then
+            water.Size = BF.WalkOnWater and Vector3.new(1000, 112, 1000) or Vector3.new(1000, 80, 1000)
+        end
+    end)
+end
+
+local antiCheatConn
+local function antiCheatSoft()
+    if antiCheatConn then antiCheatConn:Disconnect(); antiCheatConn = nil end
+    if not BF.AntiCheatSoft then return end
+    antiCheatConn = RunService.Heartbeat:Connect(function()
+        if not BF.AntiCheatSoft then return end
+        local h = getHRP()
+        if h and h.AssemblyLinearVelocity.Magnitude > 175 then
+            h.AssemblyLinearVelocity = h.AssemblyLinearVelocity.Unit * 155
+        end
+    end)
+end
+
+local function tpToPlayerName(name)
+    local target = Players:FindFirstChild(name)
+    if not target or target == player then return end
+    local c = target.Character
+    local hrp = c and c:FindFirstChild("HumanoidRootPart")
+    if hrp then tweenTo(hrp.CFrame * CFrame.new(0, 0, -3)) end
+end
+
+-- =====================================================================
+-- GUI
+-- =====================================================================
+local Window = Rayfield:CreateWindow({
+    Name = "Blox Fruits | Ultimate v5 (" .. CurrentSeaName .. ")",
+    LoadingTitle = "Ultimate v5",
+    LoadingSubtitle = "Fixed + Expanded",
+    ConfigurationSaving = {Enabled = true, FolderName = "BFUltimate", FileName = "ConfigV5"},
+    KeySystem = false
+})
+
+local FarmTab   = Window:CreateTab("Farm", 4483362458)
+local BossTab   = Window:CreateTab("Boss / Sea / Mat", 4483362458)
+local BuyTab    = Window:CreateTab("Auto Buy", 4483362458)
+local CombatTab = Window:CreateTab("Combat", 4483362458)
+local PlayerTab = Window:CreateTab("Player", 4483362458)
+local TPTab     = Window:CreateTab("Teleport", 4483362458)
+local ESPTab    = Window:CreateTab("ESP", 4483362458)
+local RaidTab   = Window:CreateTab("Raid / Trial", 4483362458)
+local FruitTab  = Window:CreateTab("Fruit / Server", 4483362458)
+local MiscTab   = Window:CreateTab("Misc", 4483362458)
+
+-- Farm
+FarmTab:CreateToggle({Name="Auto Farm Level", CurrentValue=BF.AutoFarm, Flag="AF",
+    Callback=function(v) BF.AutoFarm=v; BF.FarmMode="Level" end})
+FarmTab:CreateToggle({Name="Auto Quest", CurrentValue=BF.AutoQuest, Flag="AQ",
+    Callback=function(v) BF.AutoQuest=v end})
+FarmTab:CreateToggle({Name="Bring Mob", CurrentValue=BF.BringMob, Flag="BM",
+    Callback=function(v) BF.BringMob=v end})
+FarmTab:CreateToggle({Name="Fast Attack", CurrentValue=BF.FastAttack, Flag="FA",
+    Callback=function(v) BF.FastAttack=v end})
+FarmTab:CreateToggle({Name="Auto Chest", CurrentValue=BF.AutoChest, Flag="AC",
+    Callback=function(v) BF.AutoChest=v end})
+FarmTab:CreateSlider({Name="Chest Radius", Range={100,2500}, Increment=50, CurrentValue=BF.ChestRadius, Flag="CR",
+    Callback=function(v) BF.ChestRadius=v end})
+FarmTab:CreateSlider({Name="Chest Delay", Range={0.1,2}, Increment=0.05, CurrentValue=BF.ChestDelay, Flag="CD",
+    Callback=function(v) BF.ChestDelay=v end})
+FarmTab:CreateToggle({Name="Auto Mastery", CurrentValue=BF.AutoMastery, Flag="AMastery",
+    Callback=function(v) BF.AutoMastery=v end})
+FarmTab:CreateDropdown({Name="Weapon", Options={"Melee","Sword","Blox Fruit","Gun"},
+    CurrentOption={BF.SelectWeapon}, Flag="Wep", Callback=function(v) BF.SelectWeapon=unwrapDropdown(v) end})
+FarmTab:CreateSlider({Name="Attack Delay", Range={0.04,0.25}, Increment=0.01,
+    CurrentValue=BF.AttackDelay, Flag="AD", Callback=function(v) BF.AttackDelay=v end})
+
+-- Boss / Sea / Mat
+BossTab:CreateToggle({Name="Auto Boss", CurrentValue=BF.AutoBoss, Flag="AB",
+    Callback=function(v) BF.AutoBoss=v end})
+BossTab:CreateDropdown({Name="Boss",
+    Options={"Nearest","Saber Expert","Vice Admiral","Warden","Chief Warden","Swan","Magma Admiral",
+             "Fishman Lord","Thunder God","Cyborg","Diamond","Jeremy","Fajita","Don Swan",
+             "Smoke Admiral","Cursed Captain","Darkbeard","Order","Awakened Ice Admiral","Tide Keeper",
+             "Stone","Island Empress","Kilo Admiral","Captain Elephant","Beautiful Pirate",
+             "Cake Queen","Dough King","Soul Reaper","rip_indra True Form"},
+    CurrentOption={BF.SelectedBoss}, Flag="SB", Callback=function(v) BF.SelectedBoss=unwrapDropdown(v) end})
+BossTab:CreateToggle({Name="Auto Boss Hop", CurrentValue=BF.AutoBossHop, Flag="ABH",
+    Callback=function(v) BF.AutoBossHop=v end})
+BossTab:CreateToggle({Name="Auto Sea Beast", CurrentValue=BF.AutoSeaBeast, Flag="ASB",
+    Callback=function(v) BF.AutoSeaBeast=v end})
+BossTab:CreateToggle({Name="Auto Material", CurrentValue=BF.AutoMaterial, Flag="AM",
+    Callback=function(v) BF.AutoMaterial=v end})
+BossTab:CreateDropdown({Name="Material",
+    Options={"Leather","Scrap Metal","Magma Ore","Fish Tail","Angel Wings","Ectoplasm",
+             "Bones","Conjured Cocoa","Vampire Fang","Demonic Wisp","Dragon Scale","Gunpowder","Mini Tusk"},
+    CurrentOption={BF.SelectedMaterial}, Flag="Mat", Callback=function(v) BF.SelectedMaterial=unwrapDropdown(v) end})
+
+-- Auto Buy
+BuyTab:CreateToggle({Name="Enable Auto Buy Loop", CurrentValue=BF.AutoBuy, Flag="ABuy",
+    Callback=function(v) BF.AutoBuy=v end})
+BuyTab:CreateToggle({Name="Auto Buy Buso (Aura)", CurrentValue=BF.AutoBuyBuso, Flag="ABBuso",
+    Callback=function(v) BF.AutoBuyBuso=v end})
+BuyTab:CreateToggle({Name="Auto Buy Ken (Instinct)", CurrentValue=BF.AutoBuyKen, Flag="ABKen",
+    Callback=function(v) BF.AutoBuyKen=v end})
+BuyTab:CreateToggle({Name="Auto Buy Geppo (Sky Jump)", CurrentValue=BF.AutoBuyGeppo, Flag="ABGeppo",
+    Callback=function(v) BF.AutoBuyGeppo=v end})
+BuyTab:CreateToggle({Name="Auto Buy Soru (Flash Step)", CurrentValue=BF.AutoBuySoru, Flag="ABSoru",
+    Callback=function(v) BF.AutoBuySoru=v end})
+BuyTab:CreateToggle({Name="Auto Random Fruit (Cousin)", CurrentValue=BF.AutoRandomFruit, Flag="ABRF",
+    Callback=function(v) BF.AutoRandomFruit=v end})
+BuyTab:CreateButton({Name="Roll Random Fruit Now", Callback=function()
+    pcall(function() CommF:InvokeServer("Cousin", "Buy") end)
+end})
+
+-- Combat
+CombatTab:CreateToggle({Name="Aimbot", CurrentValue=BF.Aimbot, Flag="Aim",
+    Callback=function(v) BF.Aimbot=v; updateFOVCircle() end})
+CombatTab:CreateToggle({Name="Silent Aim (mousemoverel)", CurrentValue=BF.SilentAim, Flag="Sil",
+    Callback=function(v) BF.SilentAim=v end})
+CombatTab:CreateSlider({Name="FOV", Range={50,600}, Increment=5, CurrentValue=BF.AimbotFOV, Flag="FOV",
+    Callback=function(v) BF.AimbotFOV=v; updateFOVCircle() end})
+CombatTab:CreateSlider({Name="Smooth", Range={0.05,0.5}, Increment=0.01, CurrentValue=BF.AimbotSmooth, Flag="Sm",
+    Callback=function(v) BF.AimbotSmooth=v end})
+CombatTab:CreateToggle({Name="Auto Buso", CurrentValue=BF.AutoHaki, Flag="Hak",
+    Callback=function(v) BF.AutoHaki=v end})
+CombatTab:CreateToggle({Name="Auto Ken", CurrentValue=BF.AutoKen, Flag="Ken",
+    Callback=function(v) BF.AutoKen=v end})
+CombatTab:CreateToggle({Name="Observation Dodge", CurrentValue=BF.ObservationDodge, Flag="OD",
+    Callback=function(v) BF.ObservationDodge=v end})
+CombatTab:CreateToggle({Name="Auto Skill (Z/X/C/V)", CurrentValue=BF.AutoSkill, Flag="ASkill",
+    Callback=function(v) BF.AutoSkill=v end})
+CombatTab:CreateSlider({Name="Skill Delay", Range={0.08,0.8}, Increment=0.02, CurrentValue=BF.AutoSkillDelay, Flag="SD",
+    Callback=function(v) BF.AutoSkillDelay=v end})
+CombatTab:CreateToggle({Name="Auto Kill Aura", CurrentValue=BF.AutoKillAura, Flag="AKA",
+    Callback=function(v) BF.AutoKillAura=v end})
+CombatTab:CreateSlider({Name="Kill Aura Radius", Range={5,60}, Increment=1, CurrentValue=BF.KillAuraRadius, Flag="KAR",
+    Callback=function(v) BF.KillAuraRadius=v end})
+
+-- Player
+PlayerTab:CreateToggle({Name="Speed", CurrentValue=BF.SpeedEnabled, Flag="Sp",
+    Callback=function(v) BF.SpeedEnabled=v; applySpeed() end})
+PlayerTab:CreateSlider({Name="WalkSpeed", Range={16,350}, Increment=1, CurrentValue=BF.WalkSpeed, Flag="WS",
+    Callback=function(v) BF.WalkSpeed=v; applySpeed() end})
+PlayerTab:CreateToggle({Name="Speed Bypass (Fake 16)", CurrentValue=BF.SpeedBypass, Flag="SBP",
+    Callback=function(v) BF.SpeedBypass=v end})
+PlayerTab:CreateSlider({Name="JumpPower", Range={50,350}, Increment=1, CurrentValue=BF.JumpPower, Flag="JP",
+    Callback=function(v) BF.JumpPower=v; applySpeed() end})
+PlayerTab:CreateToggle({Name="Infinity Jump", CurrentValue=BF.InfJump, Flag="IJ",
+    Callback=function(v) BF.InfJump=v; setupInfJump() end})
+PlayerTab:CreateToggle({Name="Noclip", CurrentValue=BF.Noclip, Flag="NC",
+    Callback=function(v) BF.Noclip=v end})
+PlayerTab:CreateToggle({Name="Walk on Water", CurrentValue=BF.WalkOnWater, Flag="WOW",
+    Callback=function(v) BF.WalkOnWater=v; applyWalkOnWater() end})
+PlayerTab:CreateToggle({Name="Anti-Kick", CurrentValue=BF.AntiKick, Flag="AK",
+    Callback=function(v) BF.AntiKick=v end})
+PlayerTab:CreateToggle({Name="Anti-BreakJoints", CurrentValue=BF.AntiBreak, Flag="ABJ",
+    Callback=function(v) BF.AntiBreak=v end})
+
+-- Teleport (Sea Travel + Player TP + Islands)
+TPTab:CreateSection("Sea Travel")
+TPTab:CreateButton({Name="Travel to First Sea", Callback=function() pcall(function() CommF:InvokeServer("TravelMain") end) end})
+TPTab:CreateButton({Name="Travel to Second Sea", Callback=function() pcall(function() CommF:InvokeServer("TravelDressrosa") end) end})
+TPTab:CreateButton({Name="Travel to Third Sea", Callback=function() pcall(function() CommF:InvokeServer("TravelZou") end) end})
+
+TPTab:CreateSection("Teleport to Player")
+local selectedTPPlayer = ""
+local function getPlayerNames()
+    local t = {}
+    for _, plr in ipairs(Players:GetPlayers()) do
+        if plr ~= player then table.insert(t, plr.Name) end
+    end
+    if #t == 0 then table.insert(t, "None") end
+    return t
+end
+local tpDrop = TPTab:CreateDropdown({
+    Name="Select Player", Options=getPlayerNames(), CurrentOption={getPlayerNames()[1]},
+    Flag="TPPlr", Callback=function(v) selectedTPPlayer=unwrapDropdown(v) end
+})
+TPTab:CreateButton({Name="Teleport to Selected Player", Callback=function() tpToPlayerName(selectedTPPlayer) end})
+TPTab:CreateButton({Name="Refresh Player List", Callback=function()
+    pcall(function() tpDrop:Refresh(getPlayerNames(), true) end)
+end})
+
+TPTab:CreateSection("Islands")
+local islandNames = {}
+for name in pairs(Islands) do table.insert(islandNames, name) end
+table.sort(islandNames)
+for _, name in ipairs(islandNames) do
+    TPTab:CreateButton({Name=name, Callback=function() tweenTo(Islands[name]) end})
+end
+
+-- ESP
+ESPTab:CreateToggle({Name="ESP Master", CurrentValue=BF.ESP, Flag="ESP",
+    Callback=function(v) BF.ESP=v end})
+ESPTab:CreateToggle({Name="ESP Player", CurrentValue=BF.ESP_Player, Flag="EP",
+    Callback=function(v) BF.ESP_Player=v end})
+ESPTab:CreateToggle({Name="ESP Mob", CurrentValue=BF.ESP_Mob, Flag="EM",
+    Callback=function(v) BF.ESP_Mob=v end})
+ESPTab:CreateToggle({Name="ESP Boss", CurrentValue=BF.ESP_Boss, Flag="EB",
+    Callback=function(v) BF.ESP_Boss=v end})
+ESPTab:CreateToggle({Name="ESP Fruit", CurrentValue=BF.ESP_Fruit, Flag="EF",
+    Callback=function(v) BF.ESP_Fruit=v end})
+ESPTab:CreateToggle({Name="ESP Line", CurrentValue=BF.ESPLine, Flag="EL",
+    Callback=function(v) BF.ESPLine=v end})
+ESPTab:CreateToggle({Name="ESP Box", CurrentValue=BF.ESPBox, Flag="EBox",
+    Callback=function(v) BF.ESPBox=v end})
+ESPTab:CreateToggle({Name="ESP Highlight", CurrentValue=BF.ESPHighlight, Flag="EHL",
+    Callback=function(v) BF.ESPHighlight=v end})
+ESPTab:CreateSlider({Name="ESP Max Dist", Range={100,5000}, Increment=50, CurrentValue=BF.ESPMaxDist, Flag="EMD",
+    Callback=function(v) BF.ESPMaxDist=v end})
+
+-- Raid / Trial
+RaidTab:CreateToggle({Name="Auto Raid", CurrentValue=BF.AutoRaid, Flag="AR",
+    Callback=function(v) BF.AutoRaid=v end})
+RaidTab:CreateToggle({Name="Auto Raid Kill", CurrentValue=BF.AutoRaidKill, Flag="ARK",
+    Callback=function(v) BF.AutoRaidKill=v end})
+RaidTab:CreateToggle({Name="Auto Trial", CurrentValue=BF.AutoTrial, Flag="AT",
+    Callback=function(v) BF.AutoTrial=v end})
+
+-- Fruit / Server
+FruitTab:CreateToggle({Name="Fruit Sniper", CurrentValue=BF.AdvancedFruitSniper, Flag="AFS",
+    Callback=function(v) BF.AdvancedFruitSniper=v end})
+FruitTab:CreateToggle({Name="Fruit Notifier", CurrentValue=BF.FruitNotifier, Flag="FN",
+    Callback=function(v) BF.FruitNotifier=v end})
+FruitTab:CreateToggle({Name="Auto Store Fruit", CurrentValue=BF.AutoStoreFruit, Flag="SF",
+    Callback=function(v) BF.AutoStoreFruit=v end})
+FruitTab:CreateToggle({Name="Auto Store Inventory", CurrentValue=BF.AutoStoreInventory, Flag="ASI",
+    Callback=function(v) BF.AutoStoreInventory=v end})
+FruitTab:CreateButton({Name="Store All Fruit Now", Callback=storeAllFruit})
+FruitTab:CreateToggle({Name="Fruit Hop (No Fruit)", CurrentValue=BF.FruitServerHop, Flag="FSH",
+    Callback=function(v) BF.FruitServerHop=v end})
+FruitTab:CreateButton({Name="Hop Low-Player Server", Callback=function() serverHop(true) end})
+FruitTab:CreateButton({Name="Hop Random Server", Callback=function() serverHop(false) end})
+FruitTab:CreateButton({Name="Rejoin Server", Callback=function()
+    TeleportService:TeleportToPlaceInstance(PlaceId, game.JobId, player)
+end})
+FruitTab:CreateSlider({Name="Sniper Range", Range={500,5000}, Increment=50, CurrentValue=BF.SniperRange, Flag="SR",
+    Callback=function(v) BF.SniperRange=v end})
+
+-- Misc
+MiscTab:CreateToggle({Name="Auto Stats", CurrentValue=BF.AutoStats, Flag="AS",
+    Callback=function(v) BF.AutoStats=v end})
+MiscTab:CreateDropdown({Name="Stat", Options={"Melee","Defense","Sword","Gun","Demon Fruit"},
+    CurrentOption={BF.StatPriority}, Flag="ST", Callback=function(v) BF.StatPriority=unwrapDropdown(v) end})
+MiscTab:CreateButton({Name="Redeem All Codes", Callback=function()
+    local redeem = Remotes:FindFirstChild("Redeem")
+    if not redeem then return end
+    task.spawn(function()
+        for _, code in ipairs(PromoCodes) do
+            pcall(function() redeem:InvokeServer(code) end)
+            task.wait(0.15)
+        end
+        pcall(function() Rayfield:Notify({Title="Codes", Content="Finished redeeming codes!", Duration=4}) end)
+    end)
+end})
+MiscTab:CreateToggle({Name="Super Lag Fix", CurrentValue=BF.SuperLagFix, Flag="LF",
+    Callback=function(v) BF.SuperLagFix=v; if v then superLagFix() end end})
+MiscTab:CreateToggle({Name="Fullbright", CurrentValue=BF.Fullbright, Flag="FB",
+    Callback=function(v) BF.Fullbright=v; applyFullbright() end})
+MiscTab:CreateToggle({Name="Anti-Cheat Soft", CurrentValue=BF.AntiCheatSoft, Flag="ACSoft",
+    Callback=function(v) BF.AntiCheatSoft=v; antiCheatSoft() end})
+MiscTab:CreateToggle({Name="Anti AFK", CurrentValue=BF.AntiAFK, Flag="AA",
+    Callback=function(v) BF.AntiAFK=v end})
+MiscTab:CreateToggle({Name="Show FOV Circle", CurrentValue=BF.ShowFOV, Flag="SFC",
+    Callback=function(v) BF.ShowFOV=v; updateFOVCircle() end})
+MiscTab:CreateToggle({Name="Auto Race V4", CurrentValue=BF.AutoRace, Flag="AR4",
+    Callback=function(v) BF.AutoRace=v end})
+MiscTab:CreateToggle({Name="Auto Awaken", CurrentValue=BF.AutoAwaken, Flag="AAW",
+    Callback=function(v) BF.AutoAwaken=v end})
+
+-- =====================================================================
+-- EYE BUTTON + 3-FINGER + K KEYBIND
+-- =====================================================================
+local eyeGui = Instance.new("ScreenGui")
+eyeGui.Name = "BF_EYE"
+eyeGui.ResetOnSpawn = false
+eyeGui.IgnoreGuiInset = true
+eyeGui.DisplayOrder = 2147483640
+eyeGui.Parent = CoreGui
+
+local eyeBtn = Instance.new("TextButton")
+eyeBtn.Size = UDim2.new(0, 46, 0, 46)
+eyeBtn.Position = UDim2.new(0, 20, 0.5, -23)
+eyeBtn.BackgroundColor3 = Color3.fromRGB(25, 20, 35)
+eyeBtn.BorderSizePixel = 2
+eyeBtn.BorderColor3 = Color3.fromRGB(180, 0, 255)
+eyeBtn.Text = "👁"
+eyeBtn.TextColor3 = Color3.fromRGB(210, 140, 255)
+eyeBtn.TextSize = 22
+eyeBtn.Font = Enum.Font.SourceSansBold
+eyeBtn.AutoButtonColor = false
+eyeBtn.Parent = eyeGui
+pcall(function()
+    local c = Instance.new("UICorner"); c.CornerRadius = UDim.new(0.5, 0); c.Parent = eyeBtn
+end)
+
+local function toggleMenuVisibility()
+    local rfGui = CoreGui:FindFirstChild("Rayfield")
+    if rfGui and rfGui:IsA("ScreenGui") then
+        rfGui.Enabled = not rfGui.Enabled
+    end
+end
+
+local eyeDrag, eyeStart, eyePos
+eyeBtn.InputBegan:Connect(function(i)
+    if i.UserInputType == Enum.UserInputType.MouseButton1 or i.UserInputType == Enum.UserInputType.Touch then
+        eyeDrag = true; eyeStart = i.Position; eyePos = eyeBtn.Position
+        i.Changed:Connect(function()
+            if i.UserInputState == Enum.UserInputState.End then eyeDrag = false end
+        end)
+    end
+end)
+UIS.InputChanged:Connect(function(i)
+    if eyeDrag and (i.UserInputType == Enum.UserInputType.MouseMovement or i.UserInputType == Enum.UserInputType.Touch) then
+        local d = i.Position - eyeStart
+        if d.Magnitude > 5 then
+            eyeBtn.Position = UDim2.new(eyePos.X.Scale, eyePos.X.Offset + d.X, eyePos.Y.Scale, eyePos.Y.Offset + d.Y)
+        end
+    end
+end)
+eyeBtn.MouseButton1Click:Connect(toggleMenuVisibility)
+
+local activeTouches, threeLock = {}, false
+local function countTouches() local c = 0; for _ in pairs(activeTouches) do c = c + 1 end; return c end
+UIS.TouchStarted:Connect(function(i)
+    activeTouches[i] = true
+    if countTouches() >= 3 and not threeLock then
+        threeLock = true; toggleMenuVisibility()
+    end
+end)
+UIS.TouchEnded:Connect(function(i)
+    activeTouches[i] = nil
+    if countTouches() < 3 then threeLock = false end
+end)
+UIS.InputBegan:Connect(function(i, gp)
+    if not gp and i.KeyCode == Enum.KeyCode.K then toggleMenuVisibility() end
+end)
+
+-- =====================================================================
+-- NON-BLOCKING LOOPS (pcall protected)
+-- =====================================================================
+task.spawn(function()
+    while true do
+        pcall(function()
+            if BF.AutoFarm and BF.FarmMode == "Level" then stepFarmLevel() end
+            if BF.AutoBoss then stepFarmBoss() end
+            if BF.AutoSeaBeast then stepFarmSeaBeast() end
+            if BF.AutoMaterial then stepFarmMaterial() end
+            if BF.AutoRaid then stepAutoRaid() end
+            if BF.AutoTrial then stepAutoTrial() end
+            if BF.AutoMastery then stepFarmMastery() end
+            if BF.AutoChest then stepAutoChest() end
+            if BF.AutoRace then stepAutoRace() end
+            if BF.AutoAwaken then stepAutoAwaken() end
+            autoKillAura()
+        end)
+        task.wait(BF.AttackDelay)
+    end
+end)
+
+RunService.RenderStepped:Connect(function()
+    if BF.Aimbot then pcall(aimbotLoop) end
+    pcall(noclipStep)
+    if BF.ObservationDodge then pcall(observationDodge) end
+    pcall(updateESP)
+end)
+
+task.spawn(function()
+    while true do
+        pcall(function()
+            autoStats()
+            stepAutoBuy()
+            advancedFruitSniper()
+            fruitNotifier()
+            storeAllFruit()
+            if BF.FruitServerHop then
+                local found = false
+                for _, v in ipairs(workspace:GetChildren()) do
+                    if v:IsA("Tool") and v.Name:lower():find("fruit") then found = true; break end
+                end
+                if not found then serverHop(true) end
+            end
+        end)
+        task.wait(1.5)
+    end
+end)
+
+player.Idled:Connect(function()
+    if BF.AntiAFK then
+        VirtualUser:CaptureController()
+        VirtualUser:ClickButton2(Vector2.new())
+    end
+end)
+
+setupInfJump()
+antiCheatSoft()
+if BF.SuperLagFix then superLagFix() end
+if BF.Fullbright then applyFullbright() end
+
+pcall(function()
+    Rayfield:Notify({
+        Title = "Ultimate v5 Ready",
+        Content = CurrentSeaName .. " | All fixes & new features loaded!",
+        Duration = 6
+    })
+end)
+print("[BF Ultimate v5] Loaded for " .. CurrentSeaName)
