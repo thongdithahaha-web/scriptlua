@@ -605,7 +605,7 @@ local defaults = {
     Noclip = false, SpeedBypass = true, FakeSpeed = 16, WalkOnWater = false,
     TweenSpeed = 150, IslandFlySpeed = 200,
     -- ESP
-    ESP = false, ESP_Mob = true, ESP_Player = true, ESP_Fruit = true, ESP_Boss = true,
+    ESP = false, ESP_Mob = true, ESP_Player = true, ESP_Fruit = true, ESP_Boss = true, ESP_Chest = false,
     ESPLine = true, ESPBox = true, ESPHighlight = true, ESPMaxDist = 1500,
     -- Stats
     AutoStats = false, StatPriority = "Melee",
@@ -617,12 +617,12 @@ local defaults = {
     AutoRace = false, AutoAwaken = false,
     AutoRaid = false, AutoTrial = false, AutoRaidKill = true,
     SelectedChip = "Flame", AutoBuyChip = false, AutoTradeFruitChip = false,
-    AutoNextRaidIsland = true, AutoTrainV4 = false, AutoPullLever = false,
+    AutoNextRaidIsland = true, AutoTrainV4 = false, AutoPullLever = false, AutoLawRaid = false,
     AutoTushita = false, AutoSoulGuitar = false, AutoCDK = false, AutoDojo = false,
     -- Misc
     SuperLagFix = false, Fullbright = false, AntiCheatSoft = true,
     AntiAFK = true, AntiKick = true, AntiBreak = true,
-    ShowFOV = true,
+    ShowFOV = true, AutoSaveConfig = true,
     -- Pro Upgrades
     NoAttackAnim = true, PortalTP = true,
     AutoFarmNearest = false, AutoFarmBone = false,
@@ -630,6 +630,40 @@ local defaults = {
     WhiteScreen = false, AutoRejoin = true,
     WebhookURL = "", AutoWebhook = false,
 }
+local ConfigFile = "lkimlam_hub_config.json"
+local function loadConfig()
+    if not (isfile and readfile) then return end
+    pcall(function()
+        if isfile(ConfigFile) then
+            local data = HttpService:JSONDecode(readfile(ConfigFile))
+            if type(data) == "table" then
+                for k, v in pairs(data) do
+                    if defaults[k] ~= nil and type(v) == type(defaults[k]) then
+                        BF[k] = v
+                    end
+                end
+            end
+        end
+    end)
+end
+
+local function saveConfig()
+    if not writefile then return end
+    pcall(function()
+        local out = {}
+        for k, def in pairs(defaults) do
+            local val = BF[k]
+            if type(val) == "boolean" or type(val) == "number" or type(val) == "string" then
+                out[k] = val
+            else
+                out[k] = def
+            end
+        end
+        writefile(ConfigFile, HttpService:JSONEncode(out))
+    end)
+end
+
+loadConfig()
 for k, v in pairs(defaults) do
     if BF[k] == nil then BF[k] = v end
 end
@@ -2501,13 +2535,24 @@ local function updateESP()
                 end
             end
         end
+        if BF.ESP_Chest then
+            if tick() - lastChestScan > 5 or #chestCache == 0 then
+                lastChestScan = tick()
+                refreshChestCache()
+            end
+            for _, part in ipairs(chestCache) do
+                if part and part.Parent and part.Transparency < 1 then
+                    targets[part] = {color = Color3.fromRGB(255, 195, 40), text = "[CHEST]"}
+                end
+            end
+        end
     end
 
     for model, info in pairs(targets) do
         local d = ensureESPEntry(model)
         d.NameLbl.Text = info.text
         d.NameLbl.TextColor3 = info.color
-        local part = model:FindFirstChild("HumanoidRootPart") or model:FindFirstChild("Handle") or model:FindFirstChild("Head")
+        local part = model:IsA("BasePart") and model or (model:FindFirstChild("HumanoidRootPart") or model:FindFirstChild("Handle") or model:FindFirstChild("Head"))
         if part then
             local dist = (camPos - part.Position).Magnitude
             if dist <= BF.ESPMaxDist then
@@ -2879,6 +2924,15 @@ local tpDrop = TPTab:CreateDropdown({
     Flag="TPPlr", Callback=function(v) selectedTPPlayer=unwrapDropdown(v) end
 })
 TPTab:CreateButton({Name="Teleport to Selected Player", Callback=function() tpToPlayerName(selectedTPPlayer) end})
+TPTab:CreateButton({Name="Spectate Selected Player", Callback=function()
+    local target = Players:FindFirstChild(selectedTPPlayer)
+    local hum = target and target.Character and target.Character:FindFirstChildOfClass("Humanoid")
+    if hum and workspace.CurrentCamera then workspace.CurrentCamera.CameraSubject = hum end
+end})
+TPTab:CreateButton({Name="Stop Spectate", Callback=function()
+    local hum = getHum()
+    if hum and workspace.CurrentCamera then workspace.CurrentCamera.CameraSubject = hum end
+end})
 TPTab:CreateButton({Name="Refresh Player List", Callback=function()
     pcall(function() tpDrop:Refresh(getPlayerNames(), true) end)
 end})
@@ -2902,6 +2956,8 @@ ESPTab:CreateToggle({Name="ESP Boss", CurrentValue=BF.ESP_Boss, Flag="EB",
     Callback=function(v) BF.ESP_Boss=v end})
 ESPTab:CreateToggle({Name="ESP Fruit", CurrentValue=BF.ESP_Fruit, Flag="EF",
     Callback=function(v) BF.ESP_Fruit=v end})
+ESPTab:CreateToggle({Name="ESP Chest", CurrentValue=BF.ESP_Chest, Flag="EC",
+    Callback=function(v) BF.ESP_Chest=v end})
 ESPTab:CreateToggle({Name="ESP Line", CurrentValue=BF.ESPLine, Flag="EL",
     Callback=function(v) BF.ESPLine=v end})
 ESPTab:CreateToggle({Name="ESP Box", CurrentValue=BF.ESPBox, Flag="EBox",
@@ -2931,6 +2987,8 @@ RaidTab:CreateToggle({Name="Auto Train V4 (Auto Transform Y)", CurrentValue=BF.A
     Callback=function(v) BF.AutoTrainV4=v end})
 RaidTab:CreateToggle({Name="Auto Pull Lever (Temple)", CurrentValue=BF.AutoPullLever, Flag="APL",
     Callback=function(v) BF.AutoPullLever=v end})
+RaidTab:CreateToggle({Name="Auto Law Raid (Order Boss)", CurrentValue=BF.AutoLawRaid, Flag="ALaw",
+    Callback=function(v) BF.AutoLawRaid=v end})
 
 -- Sea Events & Special Quests
 SeaTab:CreateSection("Sea 3 Events")
@@ -3081,6 +3139,17 @@ MiscTab:CreateToggle({Name="Auto Race V4", CurrentValue=BF.AutoRace, Flag="AR4",
     Callback=function(v) BF.AutoRace=v end})
 MiscTab:CreateToggle({Name="Auto Awaken", CurrentValue=BF.AutoAwaken, Flag="AAW",
     Callback=function(v) BF.AutoAwaken=v end})
+MiscTab:CreateToggle({Name="Auto Save Config", CurrentValue=BF.AutoSaveConfig, Flag="ASCfg",
+    Callback=function(v) BF.AutoSaveConfig=v end})
+MiscTab:CreateButton({Name="Save Config Now", Callback=function()
+    saveConfig()
+    Rayfield:Notify({Title="lkimlam hub", Content="Saved config!", Duration=2})
+end})
+MiscTab:CreateButton({Name="Reset Config to Default", Confirm=true, Callback=function()
+    for k, v in pairs(defaults) do BF[k] = v end
+    saveConfig()
+    Rayfield:Notify({Title="lkimlam hub", Content="Config reset! Re-execute script to refresh UI.", Duration=4})
+end})
 
 -- =====================================================================
 -- EYE BUTTON + 3-FINGER + K KEYBIND
@@ -3180,6 +3249,24 @@ task.spawn(function()
             if BF.AutoSeaBeast then stepFarmSeaBeast() end
             if BF.AutoMaterial then stepFarmMaterial() end
             if BF.AutoRaid then stepAutoRaid() end
+            if BF.AutoLawRaid then
+                pcall(function()
+                    CommF:InvokeServer("BlackbeardReward", "Microchip", "2")
+                    CommF:InvokeServer("RaidingRoom", "Start")
+                end)
+                local enemies = workspace:FindFirstChild("Enemies")
+                local hrp = getHRP()
+                if enemies and hrp then
+                    local order = enemies:FindFirstChild("Order")
+                    local hum = order and order:FindFirstChildOfClass("Humanoid")
+                    local mhrp = order and order:FindFirstChild("HumanoidRootPart")
+                    if hum and hum.Health > 0 and mhrp then
+                        equipWeapon(); enableHaki()
+                        moveToTarget(hrp, hoverAboveCF(mhrp))
+                        fastAttack(); autoSkill()
+                    end
+                end
+            end
             if BF.AutoTrial then stepAutoTrial() end
             if BF.AutoMastery then stepFarmMastery() end
             if BF.AutoChest then
@@ -3222,7 +3309,14 @@ RunService.Stepped:Connect(function()
     pcall(noclipStep)
 end)
 
+local fpsCounter, currentFPS, lastFPSReset = 0, 60, tick()
 RunService.RenderStepped:Connect(function()
+    fpsCounter = fpsCounter + 1
+    if tick() - lastFPSReset >= 1 then
+        currentFPS = fpsCounter
+        fpsCounter = 0
+        lastFPSReset = tick()
+    end
     if BF.Aimbot then pcall(aimbotLoop) end
     if BF.ObservationDodge then pcall(observationDodge) end
     if BF.SuperBringMob and ActiveBringCF then pcall(pullMobsNow, ActiveBringCF, ActiveBringName) end
@@ -3251,12 +3345,17 @@ task.spawn(function()
                 local frags = data and data:FindFirstChild("Fragments") and data.Fragments.Value or 0
                 local race = data and data:FindFirstChild("Race") and data.Race.Value or "?"
                 local mirage = (workspace:FindFirstChild("Map") and workspace.Map:FindFirstChild("Mirage Island")) and "YES" or "NO"
+                local ping = 0
+                pcall(function()
+                    ping = math.floor(game:GetService("Stats").Network.ServerStatsItem["Data Ping"]:GetValue())
+                end)
                 StatusPara:Set({
-                    Title = "Player Status (" .. CurrentSeaName .. ")",
+                    Title = string.format("Player Status (%s) | FPS: %d | Ping: %dms", CurrentSeaName, currentFPS, ping),
                     Content = string.format("Lv: %s | Beli: %s | Frags: %s | Race: %s | Mirage: %s",
                         tostring(lvl), tostring(beli), tostring(frags), tostring(race), mirage)
                 })
             end)
+            if BF.AutoSaveConfig then saveConfig() end
         end)
         task.wait(1.5)
     end
