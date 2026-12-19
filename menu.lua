@@ -1431,9 +1431,6 @@ local function fastAttack()
                 RegHit:FireServer(firstPart, hits)
             end
         end
-
-        VirtualUser:CaptureController()
-        VirtualUser:ClickButton1(Vector2.new())
     end)
 end
 
@@ -3255,9 +3252,12 @@ task.spawn(function()
 end)
 
 player.Idled:Connect(function()
-    if BF.AntiAFK then
-        VirtualUser:CaptureController()
-        VirtualUser:ClickButton2(Vector2.new())
+    if BF.AntiAFK and workspace.CurrentCamera then
+        pcall(function()
+            VirtualUser:Button2Down(Vector2.new(0, 0), workspace.CurrentCamera.CFrame)
+            task.wait(0.1)
+            VirtualUser:Button2Up(Vector2.new(0, 0), workspace.CurrentCamera.CFrame)
+        end)
     end
 end)
 
