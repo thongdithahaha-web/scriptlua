@@ -932,12 +932,62 @@ end
 -- =====================================================================
 -- FARM STEPS (Non-blocking per tick)
 -- =====================================================================
+local function findMobSpawnCF(mobName, fallbackCF)
+    local wo = workspace:FindFirstChild("_WorldOrigin")
+    local spawns = wo and wo:FindFirstChild("EnemySpawns")
+    if spawns then
+        for _, sp in ipairs(spawns:GetChildren()) do
+            local clean = sp.Name:gsub(" %[Lv%. %d+%]", "")
+            if clean == mobName or sp.Name:find(mobName, 1, true) then
+                if sp:IsA("BasePart") then return sp.CFrame end
+                if sp:IsA("Model") and sp.PrimaryPart then return sp.PrimaryPart.CFrame end
+            end
+        end
+    end
+    return fallbackCF
+end
+
+local cachedQuestsModule = nil
+local function getLiveQuest(lvl)
+    if cachedQuestsModule == nil then
+        local ok, mod = pcall(function()
+            local qm = RS:FindFirstChild("Quests")
+            return qm and require(qm) or false
+        end)
+        cachedQuestsModule = (ok and type(mod) == "table") and mod or false
+    end
+    if not cachedQuestsModule then return nil end
+
+    local skip = {BartiloQuest=true, CitizenQuest=true, MarineQuest=true}
+    local bestReq, bestQ = -1, nil
+    for qName, qList in pairs(cachedQuestsModule) do
+        if not skip[qName] and type(qList) == "table" then
+            for qId, info in pairs(qList) do
+                if type(info) == "table" and type(info.LevelReq) == "number" and info.LevelReq <= lvl and type(info.Task) == "table" then
+                    local mobName, count = next(info.Task)
+                    if mobName and type(count) == "number" and count >= 5 and info.LevelReq > bestReq then
+                        bestReq = info.LevelReq
+                        bestQ = {info.LevelReq, 99999, qName, qId, mobName, findMobSpawnCF(mobName, nil)}
+                    end
+                end
+            end
+        end
+    end
+    return bestQ
+end
+
 local function getCurrentQuest()
     local lvl = getLevel()
+    local fallback = QuestData[#QuestData]
     for _, q in ipairs(QuestData) do
-        if lvl >= q[1] and lvl <= q[2] then return q end
+        if lvl >= q[1] and lvl <= q[2] then fallback = q; break end
     end
-    return QuestData[#QuestData]
+    local live = getLiveQuest(lvl)
+    if live then
+        if not live[6] then live[6] = fallback[6] end
+        return live
+    end
+    return fallback
 end
 
 local function stepFarmLevel()
@@ -952,7 +1002,8 @@ local function stepFarmLevel()
                 local titleLbl = questFrame:FindFirstChild("Container")
                     and questFrame.Container:FindFirstChild("QuestTitle")
                     and questFrame.Container.QuestTitle:FindFirstChild("Title")
-                if titleLbl and not titleLbl.Text:find(mobName) then
+                local needle = mobName:sub(1, math.max(#mobName - 1, 3))
+                if titleLbl and not titleLbl.Text:find(needle, 1, true) then
                     CommF:InvokeServer("AbandonQuest")
                     task.wait(0.1)
                     CommF:InvokeServer("StartQuest", questName, questId)
@@ -973,31 +1024,15 @@ local function stepFarmLevel()
     local target
     local enemies = workspace:FindFirstChild("Enemies")
     if enemies then
-        local bestD = 1000
+        local bestD = 2000
         for _, mob in ipairs(enemies:GetChildren()) do
-            if mob.Name == mobName then
+            local cleanName = mob.Name:gsub(" %[Lv%. %d+%]", "")
+            if cleanName == mobName or mob.Name == mobName then
                 local hum = mob:FindFirstChildOfClass("Humanoid")
                 local mhrp = mob:FindFirstChild("HumanoidRootPart")
                 if hum and hum.Health > 0 and mhrp then
                     local d = (hrp.Position - mhrp.Position).Magnitude
                     if d < bestD then bestD = d; target = mob end
-                end
-            end
-        end
-        -- Fallback: nếu không thấy mob đúng tên trong server (do update map/quest mới), chọn mob level cao nhất phù hợp
-        if not target then
-            local lvl = getLevel()
-            local bestLvl = -1
-            for _, mob in ipairs(enemies:GetChildren()) do
-                local hum = mob:FindFirstChildOfClass("Humanoid")
-                local mhrp = mob:FindFirstChild("HumanoidRootPart")
-                if hum and hum.Health > 0 and mhrp and not BossList[mob.Name] then
-                    local dName = hum.DisplayName or mob.Name
-                    local mLvl = tonumber(dName:match("Lv%.?%s*(%d+)")) or 0
-                    if mLvl <= lvl and mLvl >= bestLvl then
-                        bestLvl = mLvl
-                        target = mob
-                    end
                 end
             end
         end
@@ -1009,8 +1044,13 @@ local function stepFarmLevel()
         bringMobs(eHRP.CFrame, target.Name)
         fastAttack()
         autoSkill()
-    elseif (hrp.Position - mobCF.Position).Magnitude > 30 then
-        tweenTo(mobCF)
+    elseif mobCF then
+        local waitCF = mobCF * CFrame.new(0, BF.FarmHeight or 18, 0)
+        if (hrp.Position - waitCF.Position).Magnitude > 35 then
+            tweenTo(waitCF)
+        else
+            hrp.CFrame = waitCF
+        end
     end
 end
 
