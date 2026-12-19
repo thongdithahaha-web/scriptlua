@@ -121,6 +121,7 @@ local defaults = {
     -- Farm
     AutoFarm = false, FarmMode = "Level", SelectWeapon = "Melee",
     AutoQuest = true, BringMob = true, FastAttack = true, AttackDelay = 0.08,
+    FarmHeight = 18,
     AutoChest = false, ChestRadius = 800, ChestDelay = 0.35,
     -- Boss / Sea / Mat
     AutoBoss = false, SelectedBoss = "Nearest", AutoBossHop = false,
@@ -137,6 +138,7 @@ local defaults = {
     -- Player
     WalkSpeed = 16, JumpPower = 50, InfJump = false, SpeedEnabled = false,
     Noclip = false, SpeedBypass = true, FakeSpeed = 16, WalkOnWater = false,
+    TweenSpeed = 150,
     -- ESP
     ESP = false, ESP_Mob = true, ESP_Player = true, ESP_Fruit = true, ESP_Boss = true,
     ESPLine = true, ESPBox = true, ESPHighlight = true, ESPMaxDist = 1500,
@@ -201,10 +203,12 @@ local function getLevel()
     return ok and lvl or 1
 end
 
--- Safe Tween with anti-gravity BodyVelocity & cancellation
+-- Safe Tween with anti-gravity BodyVelocity, noclip & cancellation
 local activeTween = nil
 local activeBV = nil
+local isTweening = false
 local function stopTween()
+    isTweening = false
     if activeTween then
         pcall(function() activeTween:Cancel() end)
         activeTween = nil
@@ -216,7 +220,7 @@ local function stopTween()
 end
 
 local function tweenTo(cf, speed)
-    speed = speed or 220
+    speed = math.max(speed or BF.TweenSpeed or 150, 20)
     local hrp = getHRP()
     if not hrp or not hrp.Parent then return end
     stopTween()
@@ -227,13 +231,14 @@ local function tweenTo(cf, speed)
         return
     end
 
+    isTweening = true
     local bv = Instance.new("BodyVelocity")
     bv.MaxForce = Vector3.new(9e9, 9e9, 9e9)
     bv.Velocity = Vector3.zero
     bv.Parent = hrp
     activeBV = bv
 
-    local t = math.clamp(dist / speed, 0.05, 8)
+    local t = math.max(dist / speed, 0.05)
     local tw = TweenService:Create(hrp, TweenInfo.new(t, Enum.EasingStyle.Linear), {CFrame = cf})
     activeTween = tw
     tw:Play()
@@ -245,11 +250,40 @@ local function tweenTo(cf, speed)
         if conn then conn:Disconnect() end
     end)
 
-    while not done do
+    while not done and isTweening do
         if not hrp or not hrp.Parent then break end
         task.wait(0.05)
     end
     stopTween()
+end
+
+local function moveToTarget(hrp, cf)
+    if (hrp.Position - cf.Position).Magnitude > 45 then
+        tweenTo(cf)
+    else
+        hrp.CFrame = cf
+    end
+end
+
+local function maintainHoverBV(active)
+    local hrp = getHRP()
+    if not hrp then return end
+    local existing = hrp:FindFirstChild("BF_HoverBV")
+    if active then
+        if not existing then
+            local bv = Instance.new("BodyVelocity")
+            bv.Name = "BF_HoverBV"
+            bv.MaxForce = Vector3.new(9e9, 9e9, 9e9)
+            bv.Velocity = Vector3.zero
+            bv.Parent = hrp
+        end
+    elseif existing then
+        existing:Destroy()
+    end
+end
+
+local function hoverAboveCF(targetHRP, extraY)
+    return CFrame.new(targetHRP.Position + Vector3.new(0, (BF.FarmHeight or 18) + (extraY or 0), 0))
 end
 
 -- Throttled BringMob
@@ -267,6 +301,8 @@ local function bringMobs(cf, targetName)
             if hum and mhrp and hum.Health > 0 and (mhrp.Position - cf.Position).Magnitude < 300 then
                 mhrp.CFrame = cf
                 mhrp.CanCollide = false
+                hum.WalkSpeed = 0
+                hum.JumpPower = 0
                 mhrp.AssemblyLinearVelocity = Vector3.zero
                 pcall(function() sethiddenproperty(player, "SimulationRadius", math.huge) end)
             end
@@ -279,7 +315,7 @@ local wasNoclip = false
 local function noclipStep()
     local c = player.Character
     if not c then return end
-    if BF.Noclip or BF.AutoFarm or BF.AutoBoss or BF.AutoMaterial or BF.AutoMastery then
+    if isTweening or BF.Noclip or BF.AutoFarm or BF.AutoBoss or BF.AutoMaterial or BF.AutoMastery then
         wasNoclip = true
         for _, p in ipairs(c:GetDescendants()) do
             if p:IsA("BasePart") then p.CanCollide = false end
@@ -698,14 +734,41 @@ local function observationDodge()
 end
 
 local lastAttack = 0
+local NetFolder = RS:FindFirstChild("Modules") and RS.Modules:FindFirstChild("Net")
+local RegAttack = NetFolder and NetFolder:FindFirstChild("RE/RegisterAttack")
+local RegHit    = NetFolder and NetFolder:FindFirstChild("RE/RegisterHit")
+
 local function fastAttack()
     if not BF.FastAttack then return end
     if tick() - lastAttack < 0.06 then return end
     lastAttack = tick()
     pcall(function()
         local char = getChar()
+        local hrp = getHRP()
         local tool = char and char:FindFirstChildOfClass("Tool")
         if tool then tool:Activate() end
+
+        if RegAttack and RegHit and hrp then
+            local hits = {}
+            local firstPart = nil
+            local enemies = workspace:FindFirstChild("Enemies")
+            if enemies then
+                for _, mob in ipairs(enemies:GetChildren()) do
+                    local hum = mob:FindFirstChildOfClass("Humanoid")
+                    local mhrp = mob:FindFirstChild("HumanoidRootPart")
+                    if hum and hum.Health > 0 and mhrp and (hrp.Position - mhrp.Position).Magnitude < 65 then
+                        if not firstPart then firstPart = mhrp end
+                        table.insert(hits, {mob, mhrp})
+                    end
+                end
+            end
+            if firstPart then
+                RegAttack:FireServer(0)
+                RegHit:FireServer(firstPart, hits)
+                return
+            end
+        end
+
         VirtualUser:CaptureController()
         VirtualUser:ClickButton1(Vector2.new())
     end)
@@ -780,13 +843,13 @@ local function stepAutoChest()
 
     for i = #chestCache, 1, -1 do
         local part = chestCache[i]
-        if not part or not part.Parent then
+        if not part or not part.Parent or part.Transparency >= 1 then
             table.remove(chestCache, i)
         else
             local d = (hrp.Position - part.Position).Magnitude
             if d < BF.ChestRadius then
                 lastChest = tick()
-                tweenTo(CFrame.new(part.Position + Vector3.new(0, 2, 0)), 240)
+                tweenTo(CFrame.new(part.Position + Vector3.new(0, 2, 0)))
                 if firetouchinterest then
                     pcall(function()
                         firetouchinterest(hrp, part, 0)
@@ -794,6 +857,7 @@ local function stepAutoChest()
                         firetouchinterest(hrp, part, 1)
                     end)
                 end
+                table.remove(chestCache, i)
                 break
             end
         end
@@ -865,11 +929,7 @@ local function stepFarmLevel()
 
     if target and target:FindFirstChild("HumanoidRootPart") then
         local eHRP = target.HumanoidRootPart
-        if (hrp.Position - eHRP.Position).Magnitude > 45 then
-            tweenTo(eHRP.CFrame * CFrame.new(0, 8, 4))
-        else
-            hrp.CFrame = eHRP.CFrame * CFrame.new(0, 6, 3.5)
-        end
+        moveToTarget(hrp, hoverAboveCF(eHRP))
         bringMobs(eHRP.CFrame, mobName)
         fastAttack()
         autoSkill()
@@ -917,11 +977,7 @@ local function stepFarmBoss()
 
     if target and target:FindFirstChild("HumanoidRootPart") then
         local tHRP = target.HumanoidRootPart
-        if (hrp.Position - tHRP.Position).Magnitude > 50 then
-            tweenTo(tHRP.CFrame * CFrame.new(0, 10, 4))
-        else
-            hrp.CFrame = tHRP.CFrame * CFrame.new(0, 8, 4)
-        end
+        moveToTarget(hrp, hoverAboveCF(tHRP))
         fastAttack()
         autoSkill()
     elseif BF.SelectedBoss ~= "Nearest" and BossList[BF.SelectedBoss] then
@@ -954,7 +1010,7 @@ local function stepFarmSeaBeast()
             local hum = v:FindFirstChildOfClass("Humanoid")
             local vhrp = v:FindFirstChild("HumanoidRootPart")
             if hum and hum.Health > 0 and vhrp then
-                hrp.CFrame = vhrp.CFrame * CFrame.new(0, 25, 15)
+                moveToTarget(hrp, hoverAboveCF(vhrp, 15))
                 fastAttack()
                 autoSkill()
                 return
@@ -984,7 +1040,7 @@ local function stepFarmMaterial()
 
     if target and target:FindFirstChild("HumanoidRootPart") then
         local tHRP = target.HumanoidRootPart
-        hrp.CFrame = tHRP.CFrame * CFrame.new(0, 6, 3.5)
+        moveToTarget(hrp, hoverAboveCF(tHRP))
         bringMobs(tHRP.CFrame, target.Name)
         fastAttack()
         autoSkill()
@@ -1009,7 +1065,7 @@ local function stepFarmMastery()
         end
     end
     if best and best:FindFirstChild("HumanoidRootPart") then
-        hrp.CFrame = best.HumanoidRootPart.CFrame * CFrame.new(0, 6, 3.5)
+        moveToTarget(hrp, hoverAboveCF(best.HumanoidRootPart))
         bringMobs(best.HumanoidRootPart.CFrame, best.Name)
         fastAttack()
         autoSkill()
@@ -1033,7 +1089,7 @@ local function stepAutoRaid()
         local hum = mob:FindFirstChildOfClass("Humanoid")
         local mhrp = mob:FindFirstChild("HumanoidRootPart")
         if hum and hum.Health > 0 and mhrp then
-            hrp.CFrame = mhrp.CFrame * CFrame.new(0, 8, 4)
+            moveToTarget(hrp, hoverAboveCF(mhrp))
             equipWeapon()
             fastAttack()
             autoSkill()
@@ -1055,7 +1111,7 @@ local function stepAutoTrial()
         local hum = mob:FindFirstChildOfClass("Humanoid")
         local mhrp = mob:FindFirstChild("HumanoidRootPart")
         if hum and hum.Health > 0 and mhrp and (hrp.Position - mhrp.Position).Magnitude < 500 then
-            hrp.CFrame = mhrp.CFrame * CFrame.new(0, 6, 3.5)
+            moveToTarget(hrp, hoverAboveCF(mhrp))
             equipWeapon()
             fastAttack()
             autoSkill()
@@ -1424,7 +1480,7 @@ local function antiCheatSoft()
     if antiCheatConn then antiCheatConn:Disconnect(); antiCheatConn = nil end
     if not BF.AntiCheatSoft then return end
     antiCheatConn = RunService.Heartbeat:Connect(function()
-        if not BF.AntiCheatSoft then return end
+        if not BF.AntiCheatSoft or isTweening then return end
         local h = getHRP()
         if h and h.AssemblyLinearVelocity.Magnitude > 175 then
             h.AssemblyLinearVelocity = h.AssemblyLinearVelocity.Unit * 155
@@ -1437,7 +1493,7 @@ local function tpToPlayerName(name)
     if not target or target == player then return end
     local c = target.Character
     local hrp = c and c:FindFirstChild("HumanoidRootPart")
-    if hrp then tweenTo(hrp.CFrame * CFrame.new(0, 0, -3)) end
+    if hrp then task.spawn(function() tweenTo(hrp.CFrame * CFrame.new(0, 0, -3)) end) end
 end
 
 -- =====================================================================
@@ -1483,6 +1539,8 @@ FarmTab:CreateDropdown({Name="Weapon", Options={"Melee","Sword","Blox Fruit","Gu
     CurrentOption={BF.SelectWeapon}, Flag="Wep", Callback=function(v) BF.SelectWeapon=unwrapDropdown(v) end})
 FarmTab:CreateSlider({Name="Attack Delay", Range={0.04,0.25}, Increment=0.01,
     CurrentValue=BF.AttackDelay, Flag="AD", Callback=function(v) BF.AttackDelay=v end})
+FarmTab:CreateSlider({Name="Farm Height (Above Head)", Range={6,40}, Increment=1,
+    CurrentValue=BF.FarmHeight, Flag="FH", Callback=function(v) BF.FarmHeight=v end})
 
 -- Boss / Sea / Mat
 BossTab:CreateToggle({Name="Auto Boss", CurrentValue=BF.AutoBoss, Flag="AB",
@@ -1566,7 +1624,12 @@ PlayerTab:CreateToggle({Name="Anti-Kick", CurrentValue=BF.AntiKick, Flag="AK",
 PlayerTab:CreateToggle({Name="Anti-BreakJoints", CurrentValue=BF.AntiBreak, Flag="ABJ",
     Callback=function(v) BF.AntiBreak=v end})
 
--- Teleport (Sea Travel + Player TP + Islands)
+-- Teleport (Speed Control + Sea Travel + Player TP + Islands)
+TPTab:CreateSection("Teleport Settings")
+TPTab:CreateSlider({Name="Teleport / Tween Speed", Range={50,400}, Increment=5, CurrentValue=BF.TweenSpeed, Flag="TPSpd",
+    Callback=function(v) BF.TweenSpeed=v end})
+TPTab:CreateButton({Name="Stop Teleport", Callback=stopTween})
+
 TPTab:CreateSection("Sea Travel")
 TPTab:CreateButton({Name="Travel to First Sea", Callback=function() pcall(function() CommF:InvokeServer("TravelMain") end) end})
 TPTab:CreateButton({Name="Travel to Second Sea", Callback=function() pcall(function() CommF:InvokeServer("TravelDressrosa") end) end})
@@ -1596,7 +1659,7 @@ local islandNames = {}
 for name in pairs(Islands) do table.insert(islandNames, name) end
 table.sort(islandNames)
 for _, name in ipairs(islandNames) do
-    TPTab:CreateButton({Name=name, Callback=function() tweenTo(Islands[name]) end})
+    TPTab:CreateButton({Name=name, Callback=function() task.spawn(function() tweenTo(Islands[name]) end) end})
 end
 
 -- ESP
@@ -1758,6 +1821,10 @@ end)
 task.spawn(function()
     while true do
         pcall(function()
+            local anyFarm = BF.AutoFarm or BF.AutoBoss or BF.AutoSeaBeast
+                or BF.AutoMaterial or BF.AutoRaid or BF.AutoTrial or BF.AutoMastery
+            maintainHoverBV(anyFarm)
+
             if BF.AutoFarm and BF.FarmMode == "Level" then stepFarmLevel() end
             if BF.AutoBoss then stepFarmBoss() end
             if BF.AutoSeaBeast then stepFarmSeaBeast() end
