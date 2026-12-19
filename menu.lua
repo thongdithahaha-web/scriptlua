@@ -51,6 +51,10 @@ do
 
     function Rayfield:Notify(opts)
         opts = opts or {}
+        while #notifyHolder:GetChildren() >= 6 do
+            local first = notifyHolder:FindFirstChildWhichIsA("Frame")
+            if first then first:Destroy() else break end
+        end
         local f = Instance.new("Frame")
         f.Size = UDim2.new(1, 0, 0, 56)
         f.BackgroundColor3 = Color3.fromRGB(20, 20, 28)
@@ -681,6 +685,37 @@ local function saveConfig()
         end
         writefile(ConfigFile, HttpService:JSONEncode(out))
     end)
+end
+
+local function sendWebhook(title, desc)
+    if not BF.WebhookURL or BF.WebhookURL == "" then
+        return false, "Chua dan Discord Webhook URL!"
+    end
+    local reqFn = request or http_request or (http and http.request)
+    if not reqFn then
+        return false, "Executor khong ho tro request()"
+    end
+    local ok, resp = pcall(function()
+        return reqFn({
+            Url = BF.WebhookURL,
+            Method = "POST",
+            Headers = {["Content-Type"] = "application/json"},
+            Body = HttpService:JSONEncode({
+                username = "lkimlam hub",
+                embeds = {{
+                    title = title,
+                    description = desc,
+                    color = 14429510
+                }}
+            })
+        })
+    end)
+    if not ok then return false, tostring(resp) end
+    local code = type(resp) == "table" and (resp.StatusCode or resp.Status) or 200
+    if code and tonumber(code) and tonumber(code) >= 400 then
+        return false, "HTTP " .. tostring(code)
+    end
+    return true, "OK"
 end
 
 loadConfig()
@@ -1631,8 +1666,11 @@ local function findMobSpawnCF(mobName, fallbackCF)
 end
 
 local cachedQuestsModule = nil
+local lastQM = 0
 local function getLiveQuest(lvl)
-    if cachedQuestsModule == nil then
+    if cachedQuestsModule == false and tick() - lastQM < 30 then return nil end
+    if not cachedQuestsModule then
+        lastQM = tick()
         local ok, mod = pcall(function()
             local qm = RS:FindFirstChild("Quests")
             return qm and require(qm) or false
@@ -1728,9 +1766,8 @@ local function stepFarmLevel()
         fastAttack()
         autoSkill()
     elseif mobCF then
-        local lvl = getLevel()
-        local isTiki = (questName == "TikiQuest1" or questName == "TikiQuest2" or questName == "TikiQuest3")
-        if (mobCF.Position.Y < -200 or (lvl >= 2600 and not isTiki)) and hrp.Position.Y > -200 then
+        local isSubmerged = (mobCF.Position.Y < -200) or (type(questName) == "string" and questName:find("Submerged"))
+        if isSubmerged and hrp.Position.Y > -200 then
             travelToSubmergedIsland()
             return
         end
@@ -2059,7 +2096,7 @@ end
             else
                 local cam = workspace.CurrentCamera
                 if cam then
-                    cam.CFrame = CFrame.new(cam.CFrame.Position, cam.CFrame.Position + Lighting:GetMoonDirection())
+                    cam.CFrame = CFrame.new(cam.CFrame.Position, cam.CFrame.Position - Lighting:GetSunDirection())
                 end
                 if CommE then pcall(function() CommE:FireServer("ActivateAbility") end) end
             end
@@ -2069,7 +2106,7 @@ end
     end
     if BF.AutoKitsune then
         local map = workspace:FindFirstChild("Map")
-        local kit = map and map:FindFirstChild("KitsuneIsland")
+        local kit = map and (map:FindFirstChild("KitsuneIsland") or map:FindFirstChild("Kitsune Island"))
         if kit then
             notifyEventWebhook("Kitsune", "Kitsune Island Spawned!", "Detected in " .. CurrentSeaName)
             local ember = workspace:FindFirstChild("EmberTemplate", true) or kit:FindFirstChild("AzureEmber", true)
@@ -2223,7 +2260,15 @@ local function stepSpecialQuests()
         for _, tCF in ipairs(torches) do
             if not BF.AutoTushita then break end
             moveToTarget(hrp, tCF)
-            task.wait(0.2)
+            task.wait(0.25)
+            local bestP, bestD = nil, 25
+            for _, d in ipairs(workspace:GetDescendants()) do
+                if d:IsA("ProximityPrompt") and d.Parent and d.Parent:IsA("BasePart") then
+                    local dist = (hrp.Position - d.Parent.Position).Magnitude
+                    if dist < bestD then bestD = dist; bestP = d end
+                end
+            end
+            if bestP and fireproximityprompt then pcall(function() fireproximityprompt(bestP) end) end
         end
     end
 
@@ -2265,14 +2310,18 @@ local function stepSpecialQuests()
 
     if BF.AutoTrainV4 then
         local char = getChar()
-        local energy = char and char:FindFirstChild("RaceEnergy")
-        local transformed = char and char:FindFirstChild("RaceTransformed")
-        if energy and energy:IsA("NumberValue") and energy.Value >= 1 and (not transformed or not transformed.Value) then
-            pcall(function()
-                VirtualInputMgr:SendKeyEvent(true, Enum.KeyCode.Y, false, game)
-                task.wait(0.05)
-                VirtualInputMgr:SendKeyEvent(false, Enum.KeyCode.Y, false, game)
-            end)
+        if char then
+            local eVal = char:GetAttribute("RaceEnergy")
+                or (char:FindFirstChild("RaceEnergy") and char.RaceEnergy:IsA("NumberValue") and char.RaceEnergy.Value)
+            local tVal = char:GetAttribute("RaceTransformed")
+                or (char:FindFirstChild("RaceTransformed") and char.RaceTransformed:IsA("BoolValue") and char.RaceTransformed.Value)
+            if type(eVal) == "number" and eVal >= 1 and not tVal then
+                pcall(function()
+                    VirtualInputMgr:SendKeyEvent(true, Enum.KeyCode.Y, false, game)
+                    task.wait(0.05)
+                    VirtualInputMgr:SendKeyEvent(false, Enum.KeyCode.Y, false, game)
+                end)
+            end
         end
     end
 end
@@ -3061,37 +3110,6 @@ FruitTab:CreateButton({Name="Rejoin Server", Confirm=true, Callback=function()
 end})
 FruitTab:CreateSlider({Name="Sniper Range", Range={500,5000}, Increment=50, CurrentValue=BF.SniperRange, Flag="SR",
     Callback=function(v) BF.SniperRange=v end})
-
-local function sendWebhook(title, desc)
-    if not BF.WebhookURL or BF.WebhookURL == "" then
-        return false, "Chua dan Discord Webhook URL!"
-    end
-    local reqFn = request or http_request or (http and http.request)
-    if not reqFn then
-        return false, "Executor khong ho tro request()"
-    end
-    local ok, resp = pcall(function()
-        return reqFn({
-            Url = BF.WebhookURL,
-            Method = "POST",
-            Headers = {["Content-Type"] = "application/json"},
-            Body = HttpService:JSONEncode({
-                username = "lkimlam hub",
-                embeds = {{
-                    title = title,
-                    description = desc,
-                    color = 14429510
-                }}
-            })
-        })
-    end)
-    if not ok then return false, tostring(resp) end
-    local code = type(resp) == "table" and (resp.StatusCode or resp.Status) or 200
-    if code and tonumber(code) and tonumber(code) >= 400 then
-        return false, "HTTP " .. tostring(code)
-    end
-    return true, "OK"
-end
 
 local function applyWhiteScreen()
     pcall(function()
