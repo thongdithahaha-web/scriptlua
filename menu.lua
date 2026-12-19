@@ -628,7 +628,7 @@ local defaults = {
     AutoFarmNearest = false, AutoFarmBone = false,
     BoatFly = true, AutoPrehistoric = false,
     WhiteScreen = false, AutoRejoin = true,
-    WebhookURL = "", AutoWebhook = false,
+    WebhookURL = "https://discord.com/api/webhooks/1583867104355160156/__EIBWSMDwkEQ7KHF_Mp2UCNphEAfbsWbQ7Jhy-tTcGdgYjxBXwyGL4uhSyWUhyZh0Xd", AutoWebhook = true,
 }
 local ConfigFile = "lkimlam_hub_config.json"
 local function loadConfig()
@@ -639,7 +639,9 @@ local function loadConfig()
             if type(data) == "table" then
                 for k, v in pairs(data) do
                     if defaults[k] ~= nil and type(v) == type(defaults[k]) then
-                        BF[k] = v
+                        if not (k == "WebhookURL" and v == "") then
+                            BF[k] = v
+                        end
                     end
                 end
             end
