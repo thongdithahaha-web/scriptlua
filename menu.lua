@@ -701,27 +701,37 @@ local Sea3Portals = {
     Vector3.new(28286, 14896, 102), -- Temple of Time
 }
 
+local lastPortalTP = 0
 local function tryPortalShortcut(hrp, destPos)
     if not BF.PortalTP or not Sea3 then return end
     if destPos.Y < -200 then return end
+    if tick() - lastPortalTP < 8 then return end
     local curDist = (hrp.Position - destPos).Magnitude
-    if curDist < 3500 then return end
+    if curDist < 4500 then return end
+    local bestPortal, bestDist = nil, curDist * 0.55
     for _, portalPos in ipairs(Sea3Portals) do
-        if (portalPos - destPos).Magnitude + 800 < curDist then
-            pcall(function() CommF:InvokeServer("requestEntrance", portalPos) end)
-            task.wait(0.25)
-            break
+        local d = (portalPos - destPos).Magnitude
+        if d < bestDist then
+            bestDist = d
+            bestPortal = portalPos
         end
+    end
+    if bestPortal then
+        lastPortalTP = tick()
+        pcall(function() CommF:InvokeServer("requestEntrance", bestPortal) end)
+        task.wait(0.35)
     end
 end
 
-local function tweenTo(cf, speed)
+local function tweenTo(cf, speed, skipPortal)
     speed = math.max(speed or BF.TweenSpeed or 150, 20)
     local hrp = getHRP()
     local hum = getHum()
     if not hrp or not hrp.Parent then return end
 
-    tryPortalShortcut(hrp, cf.Position)
+    if not skipPortal then
+        tryPortalShortcut(hrp, cf.Position)
+    end
 
     local dist = (hrp.Position - cf.Position).Magnitude
     if dist < 8 then
@@ -894,13 +904,16 @@ local function getSubmergedCF()
     return CFrame.new(10800, -1800, 9500)
 end
 
+local lastSubmarineAttempt = 0
 local function travelToSubmergedIsland()
     local hrp = getHRP()
     if not hrp then return end
     if hrp.Position.Y < -200 then
-        tweenTo(getSubmergedCF(), BF.IslandFlySpeed)
+        tweenTo(getSubmergedCF(), BF.IslandFlySpeed, true)
         return
     end
+    if tick() - lastSubmarineAttempt < 10 then return end
+    lastSubmarineAttempt = tick()
     -- Try direct Tiki Submarine Worker remote first
     pcall(function()
         local net = RS:FindFirstChild("Modules") and RS.Modules:FindFirstChild("Net")
@@ -911,12 +924,12 @@ local function travelToSubmergedIsland()
     task.wait(0.4)
     hrp = getHRP()
     if hrp and hrp.Position.Y > -200 then
-        -- Fly to Submarine Worker NPC at Tiki Outpost and interact
+        -- Fly directly to Submarine Worker NPC at Tiki Outpost (skipPortal = true)
         local npcs = workspace:FindFirstChild("NPCs")
         local worker = npcs and npcs:FindFirstChild("Submarine Worker")
         local targetCF = (worker and worker:FindFirstChild("HumanoidRootPart") and worker.HumanoidRootPart.CFrame)
             or CFrame.new(-16270, 25, 1380)
-        tweenTo(targetCF * CFrame.new(0, 3, 4), BF.IslandFlySpeed)
+        tweenTo(targetCF * CFrame.new(0, 3, 4), BF.IslandFlySpeed, true)
         pcall(function()
             local net = RS:FindFirstChild("Modules") and RS.Modules:FindFirstChild("Net")
             local subRF = net and net:FindFirstChild("RF/SubmarineWorkerSpeak")
@@ -927,8 +940,8 @@ local function travelToSubmergedIsland()
         task.wait(0.5)
         hrp = getHRP()
         if hrp and hrp.Position.Y > -200 then
-            -- Dive directly underwater to Submerged Island
-            tweenTo(getSubmergedCF(), BF.IslandFlySpeed)
+            -- Dive directly underwater to Submerged Island (skipPortal = true)
+            tweenTo(getSubmergedCF(), BF.IslandFlySpeed, true)
         end
     end
 end
