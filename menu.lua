@@ -328,7 +328,7 @@ do
                 t.Text = tostring(opts.Title or "")
                 local c = Instance.new("TextLabel", card)
                 c.Size = UDim2.new(1, 0, 0, 0); c.AutomaticSize = Enum.AutomaticSize.Y
-                c.BackgroundTransparency = 1; c.Font = Enum.Font.Gotham; t.TextWrapped = true
+                c.BackgroundTransparency = 1; c.Font = Enum.Font.Gotham
                 c.TextSize = 11; c.TextWrapped = true; c.TextXAlignment = Enum.TextXAlignment.Left
                 c.TextColor3 = Color3.fromRGB(190, 190, 205)
                 c.Text = tostring(opts.Content or "")
@@ -1787,17 +1787,9 @@ local function stepFarmBoss()
         autoSkill()
     elseif BF.SelectedBoss ~= "Nearest" and BossList[BF.SelectedBoss] then
         tweenTo(BossList[BF.SelectedBoss])
-        if BF.AutoBossHop then
-            pcall(function()
-                local req = game:HttpGet("https://games.roblox.com/v1/games/"..PlaceId.."/servers/Public?sortOrder=Asc&limit=100")
-                local data = HttpService:JSONDecode(req)
-                for _, s in ipairs(data.data) do
-                    if s.playing < s.maxPlayers and s.id ~= game.JobId then
-                        TeleportService:TeleportToPlaceInstance(PlaceId, s.id, player)
-                        return
-                    end
-                end
-            end)
+        if BF.AutoBossHop and tick() - (getgenv().BF_LastBossHop or 0) > 8 then
+            getgenv().BF_LastBossHop = tick()
+            serverHop(false)
         end
     end
 end
@@ -1986,7 +1978,8 @@ local function stepAutoRaid()
             for i = 5, 1, -1 do
                 local isl = locs:FindFirstChild("Island " .. i)
                 if isl then
-                    moveToTarget(hrp, isl.CFrame * CFrame.new(0, 60, 0))
+                    local islCF = isl:IsA("BasePart") and isl.CFrame or (isl:IsA("Model") and isl.PrimaryPart and isl.PrimaryPart.CFrame)
+                    if islCF then moveToTarget(hrp, islCF * CFrame.new(0, 60, 0)) end
                     break
                 end
             end
@@ -2080,10 +2073,11 @@ end
         if kit then
             notifyEventWebhook("Kitsune", "Kitsune Island Spawned!", "Detected in " .. CurrentSeaName)
             local ember = workspace:FindFirstChild("EmberTemplate", true) or kit:FindFirstChild("AzureEmber", true)
+            local kitPart = kit.PrimaryPart or kit:FindFirstChildWhichIsA("BasePart")
             if ember and ember:IsA("BasePart") then
                 moveToTarget(hrp, ember.CFrame)
-            elseif kit.PrimaryPart then
-                moveToTarget(hrp, kit.PrimaryPart.CFrame * CFrame.new(0, 30, 0))
+            elseif kitPart then
+                moveToTarget(hrp, kitPart.CFrame * CFrame.new(0, 30, 0))
             end
         else
             webhookSent["Kitsune"] = nil
@@ -2115,8 +2109,9 @@ end
                         end
                     end
                 end
-                if not foundLava and pre.PrimaryPart then
-                    moveToTarget(hrp, pre.PrimaryPart.CFrame * CFrame.new(0, 45, 0))
+                local prePart = pre.PrimaryPart or pre:FindFirstChildWhichIsA("BasePart")
+                if not foundLava and prePart then
+                    moveToTarget(hrp, prePart.CFrame * CFrame.new(0, 45, 0))
                 end
             end
         else
@@ -2134,12 +2129,13 @@ end
     end
 end
 
+local lastTushita = 0
 local function stepSpecialQuests()
     local hrp = getHRP()
     local enemies = workspace:FindFirstChild("Enemies")
-    if not hrp or not enemies then return end
+    if not hrp then return end
 
-    if BF.AutoCakePrince then
+    if BF.AutoCakePrince and enemies then
         pcall(function() CommF:InvokeServer("CakePrinceSpawner") end)
         for _, mob in ipairs(enemies:GetChildren()) do
             if mob.Name == "Cake Prince" or mob.Name == "Dough King" then
@@ -2168,7 +2164,7 @@ local function stepSpecialQuests()
         end
     end
 
-    if BF.AutoRipIndra then
+    if BF.AutoRipIndra and enemies then
         for _, mob in ipairs(enemies:GetChildren()) do
             if mob.Name == "rip_indra True Form" or mob.Name == "rip_indra" then
                 local hum = mob:FindFirstChildOfClass("Humanoid")
@@ -2183,7 +2179,7 @@ local function stepSpecialQuests()
         end
     end
 
-    if BF.AutoEliteHunter then
+    if BF.AutoEliteHunter and enemies then
         pcall(function() CommF:InvokeServer("EliteHunter") end)
         for _, mob in ipairs(enemies:GetChildren()) do
             if mob.Name == "Deandre" or mob.Name == "Diablo" or mob.Name == "Urban" then
@@ -2199,7 +2195,7 @@ local function stepSpecialQuests()
         end
     end
 
-    if BF.AutoSaber then
+    if BF.AutoSaber and enemies then
         pcall(function() CommF:InvokeServer("ProQuestProgress", "GetPlate") end)
         for _, mob in ipairs(enemies:GetChildren()) do
             if mob.Name == "Saber Expert" then
@@ -2215,7 +2211,8 @@ local function stepSpecialQuests()
         end
     end
 
-    if BF.AutoTushita then
+    if BF.AutoTushita and tick() - lastTushita > 10 then
+        lastTushita = tick()
         local torches = {
             CFrame.new(5715, 25, 290),
             CFrame.new(5500, 50, -390),
@@ -2224,12 +2221,13 @@ local function stepSpecialQuests()
             CFrame.new(5150, 260, -820),
         }
         for _, tCF in ipairs(torches) do
+            if not BF.AutoTushita then break end
             moveToTarget(hrp, tCF)
             task.wait(0.2)
         end
     end
 
-    if BF.AutoSoulGuitar then
+    if BF.AutoSoulGuitar and enemies then
         pcall(function() CommF:InvokeServer("gravestoneEvent", 2) end)
         for _, mob in ipairs(enemies:GetChildren()) do
             if mob.Name == "Living Zombie" then
@@ -2288,7 +2286,7 @@ local function stepAutoBounty()
         if plr ~= player and plr.Character then
             local phum = plr.Character:FindFirstChildOfClass("Humanoid")
             local phrp = plr.Character:FindFirstChild("HumanoidRootPart")
-            if phum and phum.Health > 0 and phrp then
+            if phum and phum.Health > 0 and phrp and not plr.Character:FindFirstChildOfClass("ForceField") then
                 local d = (hrp.Position - phrp.Position).Magnitude
                 if d < bestD then bestD = d; bestPlr = phrp end
             end
