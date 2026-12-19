@@ -718,6 +718,28 @@ local function sendWebhook(title, desc)
     return true, "OK"
 end
 
+local function serverHop(lowPlayer)
+    local ok, req = pcall(function()
+        return game:HttpGet("https://games.roblox.com/v1/games/"..PlaceId.."/servers/Public?sortOrder=Asc&limit=100")
+    end)
+    if not ok then return end
+    local ok2, data = pcall(function() return HttpService:JSONDecode(req) end)
+    if not ok2 or not data or not data.data then return end
+    local servers = {}
+    for _, s in ipairs(data.data) do
+        if s.playing < s.maxPlayers and s.id ~= game.JobId then
+            table.insert(servers, {id = s.id, playing = s.playing})
+        end
+    end
+    if #servers == 0 then return end
+    if lowPlayer then
+        table.sort(servers, function(a, b) return a.playing < b.playing end)
+        TeleportService:TeleportToPlaceInstance(PlaceId, servers[1].id, player)
+    else
+        TeleportService:TeleportToPlaceInstance(PlaceId, servers[math.random(1, #servers)].id, player)
+    end
+end
+
 loadConfig()
 for k, v in pairs(defaults) do
     if BF[k] == nil then BF[k] = v end
@@ -2462,28 +2484,6 @@ local function advancedFruitSniper()
                 break
             end
         end
-    end
-end
-
-local function serverHop(lowPlayer)
-    local ok, req = pcall(function()
-        return game:HttpGet("https://games.roblox.com/v1/games/"..PlaceId.."/servers/Public?sortOrder=Asc&limit=100")
-    end)
-    if not ok then return end
-    local ok2, data = pcall(function() return HttpService:JSONDecode(req) end)
-    if not ok2 or not data or not data.data then return end
-    local servers = {}
-    for _, s in ipairs(data.data) do
-        if s.playing < s.maxPlayers and s.id ~= game.JobId then
-            table.insert(servers, {id = s.id, playing = s.playing})
-        end
-    end
-    if #servers == 0 then return end
-    if lowPlayer then
-        table.sort(servers, function(a, b) return a.playing < b.playing end)
-        TeleportService:TeleportToPlaceInstance(PlaceId, servers[1].id, player)
-    else
-        TeleportService:TeleportToPlaceInstance(PlaceId, servers[math.random(1, #servers)].id, player)
     end
 end
 
