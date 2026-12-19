@@ -147,7 +147,7 @@ local defaults = {
     -- Player
     WalkSpeed = 16, JumpPower = 50, InfJump = false, SpeedEnabled = false,
     Noclip = false, SpeedBypass = true, FakeSpeed = 16, WalkOnWater = false,
-    TweenSpeed = 150,
+    TweenSpeed = 150, IslandFlySpeed = 200,
     -- ESP
     ESP = false, ESP_Mob = true, ESP_Player = true, ESP_Fruit = true, ESP_Boss = true,
     ESPLine = true, ESPBox = true, ESPHighlight = true, ESPMaxDist = 1500,
@@ -160,7 +160,9 @@ local defaults = {
     -- Race / Awaken / Raid
     AutoRace = false, AutoAwaken = false,
     AutoRaid = false, AutoTrial = false, AutoRaidKill = true,
-    SelectedChip = "Flame", AutoBuyChip = false, AutoNextRaidIsland = true,
+    SelectedChip = "Flame", AutoBuyChip = false, AutoTradeFruitChip = false,
+    AutoNextRaidIsland = true, AutoTrainV4 = false, AutoPullLever = false,
+    AutoTushita = false, AutoSoulGuitar = false, AutoCDK = false, AutoDojo = false,
     -- Misc
     SuperLagFix = false, Fullbright = false, AntiCheatSoft = true,
     AntiAFK = true, AntiKick = true, AntiBreak = true,
@@ -285,7 +287,7 @@ local function tweenTo(cf, speed)
 
         local delta = cf.Position - hrp.Position
         local d = delta.Magnitude
-        local curSpeed = math.max(BF.TweenSpeed or speed, 20)
+        local curSpeed = math.max(speed or BF.TweenSpeed or 150, 20)
         if d <= math.max(curSpeed * dt, 8) then
             hrp.CFrame = cf
             break
@@ -1312,6 +1314,24 @@ end
 local lastRaidStart = 0
 local lastChipBuy = 0
 local function stepAutoRaid()
+    if BF.AutoTradeFruitChip and tick() - lastChipBuy > 5 then
+        local cheapFruits = {
+            ["Rocket-Rocket"]=true, ["Spin-Spin"]=true, ["Blade-Blade"]=true,
+            ["Bomb-Bomb"]=true, ["Smoke-Smoke"]=true, ["Spike-Spike"]=true,
+            ["Flame-Flame"]=true, ["Ice-Ice"]=true, ["Sand-Sand"]=true, ["Dark-Dark"]=true
+        }
+        pcall(function()
+            local inv = CommF:InvokeServer("getInventory")
+            if type(inv) == "table" then
+                for _, item in ipairs(inv) do
+                    if type(item) == "table" and item.Type == "Blox Fruit" and cheapFruits[item.Name] then
+                        CommF:InvokeServer("LoadFruit", item.Name)
+                        break
+                    end
+                end
+            end
+        end)
+    end
     if BF.AutoBuyChip and tick() - lastChipBuy > 5 then
         lastChipBuy = tick()
         pcall(function() CommF:InvokeServer("RaidsNpc", "Select", BF.SelectedChip or "Flame") end)
@@ -1408,10 +1428,18 @@ local function stepSeaEvents()
             end
         end
     end
+local webhookSent = {}
+local function notifyEventWebhook(key, title, desc)
+    if not BF.AutoWebhook or webhookSent[key] then return end
+    webhookSent[key] = true
+    sendWebhook(title, desc)
+end
+
     if BF.AutoMirage then
         local map = workspace:FindFirstChild("Map")
         local mirage = map and map:FindFirstChild("Mirage Island")
         if mirage then
+            notifyEventWebhook("Mirage", "Mirage Island Spawned!", "Detected in " .. CurrentSeaName)
             local gear = mirage:FindFirstChild("BlueGear", true) or workspace:FindFirstChild("BlueGear", true)
             if gear and gear:IsA("BasePart") then
                 moveToTarget(hrp, gear.CFrame)
@@ -1422,25 +1450,57 @@ local function stepSeaEvents()
                 end
                 if CommE then pcall(function() CommE:FireServer("ActivateAbility") end) end
             end
+        else
+            webhookSent["Mirage"] = nil
         end
     end
     if BF.AutoKitsune then
         local map = workspace:FindFirstChild("Map")
         local kit = map and map:FindFirstChild("KitsuneIsland")
         if kit then
+            notifyEventWebhook("Kitsune", "Kitsune Island Spawned!", "Detected in " .. CurrentSeaName)
             local ember = workspace:FindFirstChild("EmberTemplate", true) or kit:FindFirstChild("AzureEmber", true)
             if ember and ember:IsA("BasePart") then
                 moveToTarget(hrp, ember.CFrame)
             elseif kit.PrimaryPart then
                 moveToTarget(hrp, kit.PrimaryPart.CFrame * CFrame.new(0, 30, 0))
             end
+        else
+            webhookSent["Kitsune"] = nil
         end
     end
     if BF.AutoPrehistoric then
         local map = workspace:FindFirstChild("Map")
         local pre = map and (map:FindFirstChild("PrehistoricIsland") or map:FindFirstChild("Prehistoric Island"))
-        if pre and pre.PrimaryPart then
-            moveToTarget(hrp, pre.PrimaryPart.CFrame * CFrame.new(0, 45, 0))
+        if pre then
+            notifyEventWebhook("Prehistoric", "Prehistoric Island Spawned!", "Detected in " .. CurrentSeaName)
+            local egg = pre:FindFirstChild("DragonEgg", true) or workspace:FindFirstChild("DragonEgg", true)
+            if egg and egg:IsA("BasePart") then
+                moveToTarget(hrp, egg.CFrame)
+            else
+                local enemies = workspace:FindFirstChild("Enemies")
+                local foundLava = false
+                if enemies then
+                    for _, mob in ipairs(enemies:GetChildren()) do
+                        if mob.Name:find("Lava") or mob.Name:find("Golem") or mob.Name:find("Dino") then
+                            local hum = mob:FindFirstChildOfClass("Humanoid")
+                            local mhrp = mob:FindFirstChild("HumanoidRootPart")
+                            if hum and hum.Health > 0 and mhrp then
+                                foundLava = true
+                                equipWeapon(); enableHaki()
+                                moveToTarget(hrp, hoverAboveCF(mhrp))
+                                fastAttack(); autoSkill()
+                                break
+                            end
+                        end
+                    end
+                end
+                if not foundLava and pre.PrimaryPart then
+                    moveToTarget(hrp, pre.PrimaryPart.CFrame * CFrame.new(0, 45, 0))
+                end
+            end
+        else
+            webhookSent["Prehistoric"] = nil
         end
     end
     if BF.AutoLeviathan then
@@ -1532,6 +1592,69 @@ local function stepSpecialQuests()
                     return
                 end
             end
+        end
+    end
+
+    if BF.AutoTushita then
+        local torches = {
+            CFrame.new(5715, 25, 290),
+            CFrame.new(5500, 50, -390),
+            CFrame.new(5200, 140, -140),
+            CFrame.new(5800, 35, -720),
+            CFrame.new(5150, 260, -820),
+        }
+        for _, tCF in ipairs(torches) do
+            moveToTarget(hrp, tCF)
+            task.wait(0.2)
+        end
+    end
+
+    if BF.AutoSoulGuitar then
+        pcall(function() CommF:InvokeServer("gravestoneEvent", 2) end)
+        for _, mob in ipairs(enemies:GetChildren()) do
+            if mob.Name == "Living Zombie" then
+                local hum = mob:FindFirstChildOfClass("Humanoid")
+                local mhrp = mob:FindFirstChild("HumanoidRootPart")
+                if hum and hum.Health > 0 and mhrp then
+                    equipWeapon(); enableHaki()
+                    moveToTarget(hrp, hoverAboveCF(mhrp))
+                    bringMobs(mhrp.CFrame, "Living Zombie")
+                    fastAttack(); autoSkill()
+                    return
+                end
+            end
+        end
+    end
+
+    if BF.AutoCDK then
+        pcall(function() CommF:InvokeServer("CDKQuest", "Progress", "Good") end)
+        pcall(function() CommF:InvokeServer("CDKQuest", "Progress", "Evil") end)
+        pcall(function() CommF:InvokeServer("EliteHunter") end)
+    end
+
+    if BF.AutoDojo then
+        pcall(function() CommF:InvokeServer("DojoTrainer", "Check") end)
+        pcall(function() CommF:InvokeServer("DojoTrainer", "Claim") end)
+    end
+
+    if BF.AutoPullLever then
+        local leverCF = CFrame.new(28575, 14936, 72)
+        moveToTarget(hrp, leverCF)
+        local pp = workspace:FindFirstChild("Lever", true)
+        local prompt = pp and pp:FindFirstChildWhichIsA("ProximityPrompt", true)
+        if prompt and fireproximityprompt then pcall(function() fireproximityprompt(prompt) end) end
+    end
+
+    if BF.AutoTrainV4 then
+        local char = getChar()
+        local energy = char and char:FindFirstChild("RaceEnergy")
+        local transformed = char and char:FindFirstChild("RaceTransformed")
+        if energy and energy:IsA("NumberValue") and energy.Value >= 1 and (not transformed or not transformed.Value) then
+            pcall(function()
+                VirtualInputMgr:SendKeyEvent(true, Enum.KeyCode.Y, false, game)
+                task.wait(0.05)
+                VirtualInputMgr:SendKeyEvent(false, Enum.KeyCode.Y, false, game)
+            end)
         end
     end
 end
@@ -1641,6 +1764,9 @@ local function fruitNotifier()
                 pcall(function()
                     Rayfield:Notify({Title = "Fruit Spawn", Content = v.Name, Duration = 5})
                 end)
+                if BF.AutoWebhook then
+                    sendWebhook("Fruit Spawned!", "**" .. v.Name .. "** spawned in " .. CurrentSeaName)
+                end
             end
         end
     end
@@ -2164,6 +2290,8 @@ PlayerTab:CreateToggle({Name="Anti-BreakJoints", CurrentValue=BF.AntiBreak, Flag
 TPTab:CreateSection("Teleport Settings")
 TPTab:CreateSlider({Name="Teleport / Tween Speed", Range={50,400}, Increment=5, CurrentValue=BF.TweenSpeed, Flag="TPSpd",
     Callback=function(v) BF.TweenSpeed=v end})
+TPTab:CreateSlider({Name="Island Fly Speed", Range={50,500}, Increment=5, CurrentValue=BF.IslandFlySpeed, Flag="IslSpd",
+    Callback=function(v) BF.IslandFlySpeed=v end})
 TPTab:CreateToggle({Name="Use Sea 3 Portals (Fast TP)", CurrentValue=BF.PortalTP, Flag="PTP",
     Callback=function(v) BF.PortalTP=v end})
 TPTab:CreateButton({Name="Stop Teleport", Callback=stopTween})
@@ -2197,7 +2325,7 @@ local islandNames = {}
 for name in pairs(Islands) do table.insert(islandNames, name) end
 table.sort(islandNames)
 for _, name in ipairs(islandNames) do
-    TPTab:CreateButton({Name=name, Callback=function() task.spawn(function() tweenTo(Islands[name]) end) end})
+    TPTab:CreateButton({Name=name, Callback=function() task.spawn(function() tweenTo(Islands[name], BF.IslandFlySpeed) end) end})
 end
 
 -- ESP
@@ -2226,6 +2354,8 @@ RaidTab:CreateDropdown({Name="Raid Chip",
     CurrentOption={BF.SelectedChip}, Flag="RChip", Callback=function(v) BF.SelectedChip=unwrapDropdown(v) end})
 RaidTab:CreateToggle({Name="Auto Buy Raid Chip", CurrentValue=BF.AutoBuyChip, Flag="ABChip",
     Callback=function(v) BF.AutoBuyChip=v end})
+RaidTab:CreateToggle({Name="Auto Trade Cheap Fruit for Chip", CurrentValue=BF.AutoTradeFruitChip, Flag="ATFChip",
+    Callback=function(v) BF.AutoTradeFruitChip=v end})
 RaidTab:CreateToggle({Name="Auto Raid", CurrentValue=BF.AutoRaid, Flag="AR",
     Callback=function(v) BF.AutoRaid=v end})
 RaidTab:CreateToggle({Name="Auto Raid Kill", CurrentValue=BF.AutoRaidKill, Flag="ARK",
@@ -2234,6 +2364,10 @@ RaidTab:CreateToggle({Name="Auto Next Raid Island", CurrentValue=BF.AutoNextRaid
     Callback=function(v) BF.AutoNextRaidIsland=v end})
 RaidTab:CreateToggle({Name="Auto Trial", CurrentValue=BF.AutoTrial, Flag="AT",
     Callback=function(v) BF.AutoTrial=v end})
+RaidTab:CreateToggle({Name="Auto Train V4 (Auto Transform Y)", CurrentValue=BF.AutoTrainV4, Flag="ATV4",
+    Callback=function(v) BF.AutoTrainV4=v end})
+RaidTab:CreateToggle({Name="Auto Pull Lever (Temple)", CurrentValue=BF.AutoPullLever, Flag="APL",
+    Callback=function(v) BF.AutoPullLever=v end})
 
 -- Sea Events & Special Quests
 SeaTab:CreateSection("Sea 3 Events")
@@ -2260,6 +2394,14 @@ SeaTab:CreateToggle({Name="Auto Elite Hunter", CurrentValue=BF.AutoEliteHunter, 
     Callback=function(v) BF.AutoEliteHunter=v end})
 SeaTab:CreateToggle({Name="Auto Saber Quest", CurrentValue=BF.AutoSaber, Flag="ASab",
     Callback=function(v) BF.AutoSaber=v end})
+SeaTab:CreateToggle({Name="Auto Tushita Torches", CurrentValue=BF.AutoTushita, Flag="ATush",
+    Callback=function(v) BF.AutoTushita=v end})
+SeaTab:CreateToggle({Name="Auto Soul Guitar Puzzle", CurrentValue=BF.AutoSoulGuitar, Flag="ASG",
+    Callback=function(v) BF.AutoSoulGuitar=v end})
+SeaTab:CreateToggle({Name="Auto CDK Progress", CurrentValue=BF.AutoCDK, Flag="ACDK",
+    Callback=function(v) BF.AutoCDK=v end})
+SeaTab:CreateToggle({Name="Auto Dojo Trainer / Belts", CurrentValue=BF.AutoDojo, Flag="ADojo",
+    Callback=function(v) BF.AutoDojo=v end})
 
 -- Fruit / Server
 FruitTab:CreateToggle({Name="Fruit Sniper", CurrentValue=BF.AdvancedFruitSniper, Flag="AFS",
@@ -2483,10 +2625,12 @@ task.spawn(function()
             end
             if BF.AutoRace then stepAutoRace() end
             if BF.AutoAwaken then stepAutoAwaken() end
-            if BF.AutoSailBoat or BF.AutoSeaEvents or BF.AutoMirage or BF.AutoKitsune or BF.AutoLeviathan then
+            if BF.AutoSailBoat or BF.AutoSeaEvents or BF.AutoMirage or BF.AutoKitsune or BF.AutoPrehistoric or BF.AutoLeviathan then
                 stepSeaEvents()
             end
-            if BF.AutoCakePrince or BF.AutoRipIndra or BF.AutoEliteHunter or BF.AutoSaber then
+            if BF.AutoCakePrince or BF.AutoRipIndra or BF.AutoEliteHunter or BF.AutoSaber
+                or BF.AutoTushita or BF.AutoSoulGuitar or BF.AutoCDK or BF.AutoDojo
+                or BF.AutoPullLever or BF.AutoTrainV4 then
                 stepSpecialQuests()
             end
             if BF.AutoBounty then stepAutoBounty() end
