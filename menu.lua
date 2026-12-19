@@ -366,34 +366,30 @@ do
             function TabObj:CreateToggle(opts)
                 opts = opts or {}
                 local state = opts.CurrentValue == true
-                local btn = Instance.new("TextButton", page)
+                local btn = Instance.new("Frame", page)
                 btn.Size = UDim2.new(1, 0, 0, 38)
                 btn.BackgroundColor3 = Color3.fromRGB(26, 26, 36)
-                btn.Text = ""
-                btn.AutoButtonColor = false
                 Instance.new("UICorner", btn).CornerRadius = UDim.new(0, 7)
 
                 local lbl = Instance.new("TextLabel", btn)
-                lbl.Size = UDim2.new(1, -68, 1, 0); lbl.Position = UDim2.new(0, 10, 0, 0)
+                lbl.Size = UDim2.new(1, -76, 1, 0); lbl.Position = UDim2.new(0, 10, 0, 0)
                 lbl.BackgroundTransparency = 1; lbl.Font = Enum.Font.GothamSemibold; lbl.TextSize = 12
                 lbl.TextXAlignment = Enum.TextXAlignment.Left; lbl.TextColor3 = Color3.fromRGB(235, 235, 245)
                 lbl.Text = tostring(opts.Name or "Toggle")
 
-                local pill = Instance.new("Frame", btn)
-                pill.Size = UDim2.new(0, 44, 0, 22); pill.Position = UDim2.new(1, -54, 0.5, -11)
+                local pill = Instance.new("TextButton", btn)
+                pill.Size = UDim2.new(0, 54, 0, 26); pill.Position = UDim2.new(1, -62, 0.5, -13)
                 pill.BackgroundColor3 = state and Color3.fromRGB(220, 45, 70) or Color3.fromRGB(55, 55, 70)
+                pill.Font = Enum.Font.GothamBold; pill.TextSize = 11
+                pill.TextColor3 = Color3.fromRGB(255, 255, 255)
+                pill.Text = state and "ON" or "OFF"
+                pill.AutoButtonColor = false
                 Instance.new("UICorner", pill).CornerRadius = UDim.new(1, 0)
 
-                local pTxt = Instance.new("TextLabel", pill)
-                pTxt.Size = UDim2.new(1, 0, 1, 0); pTxt.BackgroundTransparency = 1
-                pTxt.Font = Enum.Font.GothamBold; pTxt.TextSize = 10
-                pTxt.TextColor3 = Color3.fromRGB(255, 255, 255)
-                pTxt.Text = state and "ON" or "OFF"
-
-                bindSafeTap(btn, false, function()
+                bindSafeTap(pill, false, function()
                     state = not state
                     pill.BackgroundColor3 = state and Color3.fromRGB(220, 45, 70) or Color3.fromRGB(55, 55, 70)
-                    pTxt.Text = state and "ON" or "OFF"
+                    pill.Text = state and "ON" or "OFF"
                     if opts.Callback then task.spawn(opts.Callback, state) end
                 end)
                 return btn
