@@ -530,7 +530,7 @@ do
                 box.Size = UDim2.new(1, 0, 0, 36)
                 box.BackgroundColor3 = Color3.fromRGB(26, 26, 36)
                 box.PlaceholderText = tostring(opts.PlaceholderText or opts.Name or "")
-                box.Text = ""
+                box.Text = tostring(opts.Default or "")
                 box.Font = Enum.Font.Gotham; box.TextSize = 12
                 box.TextColor3 = Color3.fromRGB(240, 240, 245)
                 box.PlaceholderColor3 = Color3.fromRGB(130, 130, 150)
@@ -3045,23 +3045,34 @@ FruitTab:CreateSlider({Name="Sniper Range", Range={500,5000}, Increment=50, Curr
     Callback=function(v) BF.SniperRange=v end})
 
 local function sendWebhook(title, desc)
-    if not BF.WebhookURL or BF.WebhookURL == "" then return end
+    if not BF.WebhookURL or BF.WebhookURL == "" then
+        return false, "Chua dan Discord Webhook URL!"
+    end
     local reqFn = request or http_request or (http and http.request)
-    if not reqFn then return end
-    pcall(function()
-        reqFn({
+    if not reqFn then
+        return false, "Executor khong ho tro request()"
+    end
+    local ok, resp = pcall(function()
+        return reqFn({
             Url = BF.WebhookURL,
             Method = "POST",
             Headers = {["Content-Type"] = "application/json"},
             Body = HttpService:JSONEncode({
+                username = "lkimlam hub",
                 embeds = {{
                     title = title,
                     description = desc,
-                    color = 10181046
+                    color = 14429510
                 }}
             })
         })
     end)
+    if not ok then return false, tostring(resp) end
+    local code = type(resp) == "table" and (resp.StatusCode or resp.Status) or 200
+    if code and tonumber(code) and tonumber(code) >= 400 then
+        return false, "HTTP " .. tostring(code)
+    end
+    return true, "OK"
 end
 
 local function applyWhiteScreen()
@@ -3120,12 +3131,25 @@ MiscTab:CreateToggle({Name="White Screen (AFK 0% GPU)", CurrentValue=BF.WhiteScr
     Callback=function(v) BF.WhiteScreen=v; applyWhiteScreen() end})
 MiscTab:CreateToggle({Name="Auto Rejoin on Disconnect", CurrentValue=BF.AutoRejoin, Flag="ARJ",
     Callback=function(v) BF.AutoRejoin=v end})
-MiscTab:CreateInput({Name="Discord Webhook URL", PlaceholderText="https://discord.com/api/webhooks/...",
-    RemoveTextAfterFocusLost=false, Callback=function(t) BF.WebhookURL=t end})
+MiscTab:CreateSection("Discord Webhook Bot")
+MiscTab:CreateParagraph({
+    Title = "Huong dan tao Webhook trong 30s",
+    Content = "Discord -> Edit Channel -> Integrations -> Webhooks -> New Webhook -> Copy URL -> Dan vao o duoi"
+})
+MiscTab:CreateInput({Name="Discord Webhook URL", Default=BF.WebhookURL, PlaceholderText="https://discord.com/api/webhooks/...",
+    RemoveTextAfterFocusLost=false, Callback=function(t)
+        BF.WebhookURL = t
+        if BF.AutoSaveConfig then saveConfig() end
+    end})
 MiscTab:CreateToggle({Name="Auto Webhook Notify", CurrentValue=BF.AutoWebhook, Flag="AWH",
     Callback=function(v) BF.AutoWebhook=v end})
 MiscTab:CreateButton({Name="Test Webhook", Callback=function()
-    sendWebhook("Blox Fruits Ultimate v5", "Webhook connected! (" .. CurrentSeaName .. ")")
+    local ok, msg = sendWebhook("lkimlam hub", "Webhook connected! (" .. CurrentSeaName .. ")")
+    Rayfield:Notify({
+        Title = ok and "Webhook OK" or "Webhook Loi",
+        Content = ok and "Da gui tin nhan thu toi Discord!" or tostring(msg),
+        Duration = 4
+    })
 end})
 MiscTab:CreateToggle({Name="Fullbright", CurrentValue=BF.Fullbright, Flag="FB",
     Callback=function(v) BF.Fullbright=v; applyFullbright() end})
