@@ -120,11 +120,12 @@ do
         top.BorderSizePixel = 0
 
         local title = Instance.new("TextLabel", top)
-        title.Size = UDim2.new(1, -90, 1, 0)
+        title.Size = UDim2.new(1, -120, 1, 0)
         title.Position = UDim2.new(0, 14, 0, 0)
         title.BackgroundTransparency = 1
         title.Font = Enum.Font.GothamBold
-        title.TextSize = 15
+        title.TextSize = 14
+        title.TextTruncate = Enum.TextTruncate.AtEnd
         title.TextXAlignment = Enum.TextXAlignment.Left
         title.TextColor3 = Color3.fromRGB(245, 245, 250)
         title.Text = tostring(winOpts.Name or "lkimlam hub")
@@ -166,13 +167,6 @@ do
         closeBtn.TextColor3 = Color3.fromRGB(255, 255, 255)
         Instance.new("UICorner", closeBtn).CornerRadius = UDim.new(0, 6)
 
-        lockBtn.MouseButton1Click:Connect(function()
-            uiLocked = not uiLocked
-            lockBtn.Text = uiLocked and "🔒" or "🔓"
-            lockBtn.BackgroundColor3 = uiLocked and Color3.fromRGB(220, 45, 70) or Color3.fromRGB(36, 36, 48)
-            Rayfield:Notify({Title = "lkimlam hub", Content = uiLocked and "Menu LOCKED (Anti-Misclick ON)" or "Menu UNLOCKED", Duration = 2})
-        end)
-
         local function bindSafeTap(btn, allowWhenLocked, onTap)
             local tapStart = nil
             btn.InputBegan:Connect(function(i)
@@ -195,29 +189,41 @@ do
             end)
         end
 
+        bindSafeTap(lockBtn, true, function()
+            uiLocked = not uiLocked
+            lockBtn.Text = uiLocked and "🔒" or "🔓"
+            lockBtn.BackgroundColor3 = uiLocked and Color3.fromRGB(220, 45, 70) or Color3.fromRGB(36, 36, 48)
+            Rayfield:Notify({Title = "lkimlam hub", Content = uiLocked and "Menu LOCKED (Anti-Misclick ON)" or "Menu UNLOCKED", Duration = 2})
+        end)
+
         local minimized = false
-        minBtn.MouseButton1Click:Connect(function()
+        bindSafeTap(minBtn, true, function()
             minimized = not minimized
             main.Size = minimized and UDim2.new(0, w, 0, 38) or UDim2.new(0, w, 0, h)
         end)
-        closeBtn.MouseButton1Click:Connect(function()
+        bindSafeTap(closeBtn, true, function()
             sg.Enabled = false
         end)
 
-        -- Drag main window
+        -- Drag main window (clamped inside screen + safe InputEnded)
         local dragging, dragStart, startPos = false, nil, nil
         top.InputBegan:Connect(function(i)
             if i.UserInputType == Enum.UserInputType.MouseButton1 or i.UserInputType == Enum.UserInputType.Touch then
                 dragging = true; dragStart = i.Position; startPos = main.Position
-                i.Changed:Connect(function()
-                    if i.UserInputState == Enum.UserInputState.End then dragging = false end
-                end)
+            end
+        end)
+        UIS.InputEnded:Connect(function(i)
+            if i.UserInputType == Enum.UserInputType.MouseButton1 or i.UserInputType == Enum.UserInputType.Touch then
+                dragging = false
             end
         end)
         UIS.InputChanged:Connect(function(i)
             if dragging and (i.UserInputType == Enum.UserInputType.MouseMovement or i.UserInputType == Enum.UserInputType.Touch) then
                 local d = i.Position - dragStart
-                main.Position = UDim2.new(startPos.X.Scale, startPos.X.Offset + d.X, startPos.Y.Scale, startPos.Y.Offset + d.Y)
+                local curVP = workspace.CurrentCamera and workspace.CurrentCamera.ViewportSize or vp
+                local nx = math.clamp(startPos.X.Offset + d.X, -w + 80, curVP.X - 80)
+                local ny = math.clamp(startPos.Y.Offset + d.Y, 0, curVP.Y - 40)
+                main.Position = UDim2.new(startPos.X.Scale, nx, startPos.Y.Scale, ny)
             end
         end)
 
@@ -305,18 +311,26 @@ do
             function TabObj:CreateParagraph(opts)
                 opts = opts or {}
                 local card = Instance.new("Frame", page)
-                card.Size = UDim2.new(1, 0, 0, 52)
+                card.Size = UDim2.new(1, 0, 0, 0)
+                card.AutomaticSize = Enum.AutomaticSize.Y
                 card.BackgroundColor3 = Color3.fromRGB(24, 24, 34)
                 Instance.new("UICorner", card).CornerRadius = UDim.new(0, 7)
+                local cp = Instance.new("UIPadding", card)
+                cp.PaddingTop = UDim.new(0, 6); cp.PaddingBottom = UDim.new(0, 6)
+                cp.PaddingLeft = UDim.new(0, 8); cp.PaddingRight = UDim.new(0, 8)
+                local cl = Instance.new("UIListLayout", card)
+                cl.Padding = UDim.new(0, 2)
+
                 local t = Instance.new("TextLabel", card)
-                t.Size = UDim2.new(1, -16, 0, 18); t.Position = UDim2.new(0, 8, 0, 5)
+                t.Size = UDim2.new(1, 0, 0, 18)
                 t.BackgroundTransparency = 1; t.Font = Enum.Font.GothamBold; t.TextSize = 12
                 t.TextXAlignment = Enum.TextXAlignment.Left; t.TextColor3 = Color3.fromRGB(240, 240, 245)
                 t.Text = tostring(opts.Title or "")
                 local c = Instance.new("TextLabel", card)
-                c.Size = UDim2.new(1, -16, 0, 24); c.Position = UDim2.new(0, 8, 0, 23)
-                c.BackgroundTransparency = 1; c.Font = Enum.Font.Gotham; c.TextSize = 11
-                c.TextWrapped = true; c.TextXAlignment = Enum.TextXAlignment.Left; c.TextColor3 = Color3.fromRGB(190, 190, 205)
+                c.Size = UDim2.new(1, 0, 0, 0); c.AutomaticSize = Enum.AutomaticSize.Y
+                c.BackgroundTransparency = 1; c.Font = Enum.Font.Gotham; t.TextWrapped = true
+                c.TextSize = 11; c.TextWrapped = true; c.TextXAlignment = Enum.TextXAlignment.Left
+                c.TextColor3 = Color3.fromRGB(190, 190, 205)
                 c.Text = tostring(opts.Content or "")
                 local obj = {}
                 function obj:Set(newOpts)
@@ -426,8 +440,10 @@ do
                 local function setFromX(x)
                     local rel = math.clamp((x - bar.AbsolutePosition.X) / math.max(bar.AbsoluteSize.X, 1), 0, 1)
                     local raw = minV + (maxV - minV) * rel
-                    val = math.clamp(math.floor(raw / inc + 0.5) * inc, minV, maxV)
-                    val = math.floor(val * 100 + 0.5) / 100
+                    local nextVal = math.clamp(math.floor(raw / inc + 0.5) * inc, minV, maxV)
+                    nextVal = math.floor(nextVal * 100 + 0.5) / 100
+                    if nextVal == val then return end
+                    val = nextVal
                     fill.Size = UDim2.new((val - minV) / math.max(maxV - minV, 0.001), 0, 1, 0)
                     lbl.Text = tostring(opts.Name or "Slider") .. ": " .. tostring(val)
                     if opts.Callback then task.spawn(opts.Callback, val) end
@@ -440,12 +456,12 @@ do
                         sDrag = true
                         page.ScrollingEnabled = false
                         setFromX(i.Position.X)
-                        i.Changed:Connect(function()
-                            if i.UserInputState == Enum.UserInputState.End then
-                                sDrag = false
-                                page.ScrollingEnabled = true
-                            end
-                        end)
+                    end
+                end)
+                UIS.InputEnded:Connect(function(i)
+                    if sDrag and (i.UserInputType == Enum.UserInputType.MouseButton1 or i.UserInputType == Enum.UserInputType.Touch) then
+                        sDrag = false
+                        page.ScrollingEnabled = true
                     end
                 end)
                 UIS.InputChanged:Connect(function(i)
@@ -482,6 +498,8 @@ do
                 listFrame.BackgroundColor3 = Color3.fromRGB(20, 20, 28)
                 listFrame.BorderSizePixel = 0
                 listFrame.ScrollBarThickness = 3
+                listFrame.Active = true
+                listFrame.ZIndex = 5
                 listFrame.AutomaticCanvasSize = Enum.AutomaticSize.Y
                 listFrame.CanvasSize = UDim2.new(0, 0, 0, 0)
                 Instance.new("UICorner", listFrame).CornerRadius = UDim.new(0, 6)
