@@ -685,6 +685,13 @@ local function stopTween()
         pcall(function() activeBV:Destroy() end)
         activeBV = nil
     end
+    local hum = getHum()
+    if hum then
+        pcall(function()
+            hum.PlatformStand = false
+            hum:SetStateEnabled(Enum.HumanoidStateType.Swimming, true)
+        end)
+    end
 end
 
 local Sea3Portals = {
@@ -696,6 +703,7 @@ local Sea3Portals = {
 
 local function tryPortalShortcut(hrp, destPos)
     if not BF.PortalTP or not Sea3 then return end
+    if destPos.Y < -200 then return end
     local curDist = (hrp.Position - destPos).Magnitude
     if curDist < 3500 then return end
     for _, portalPos in ipairs(Sea3Portals) do
@@ -710,6 +718,7 @@ end
 local function tweenTo(cf, speed)
     speed = math.max(speed or BF.TweenSpeed or 150, 20)
     local hrp = getHRP()
+    local hum = getHum()
     if not hrp or not hrp.Parent then return end
 
     tryPortalShortcut(hrp, cf.Position)
@@ -722,6 +731,12 @@ local function tweenTo(cf, speed)
 
     tweenTargetCF = cf
     isTweening = true
+    if hum then
+        pcall(function()
+            hum:SetStateEnabled(Enum.HumanoidStateType.Swimming, false)
+            hum.PlatformStand = true
+        end)
+    end
     if not activeBV or not activeBV.Parent then
         local bv = Instance.new("BodyVelocity")
         bv.MaxForce = Vector3.new(9e9, 9e9, 9e9)
@@ -736,6 +751,9 @@ local function tweenTo(cf, speed)
         local now = tick()
         local dt = math.min(now - lastStep, 0.08)
         lastStep = now
+
+        hrp.AssemblyLinearVelocity = Vector3.zero
+        hrp.AssemblyAngularVelocity = Vector3.zero
 
         local delta = cf.Position - hrp.Position
         local d = delta.Magnitude
