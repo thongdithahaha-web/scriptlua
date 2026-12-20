@@ -957,19 +957,29 @@ local function pullMobsNow(cf, targetName)
     local enemies = workspace:FindFirstChild("Enemies")
     if not enemies then return end
     local radius = BF.BringRadius or 600
+    local anchorPos = cf.Position
+    local anchorCF = CFrame.new(anchorPos)
+    local cleanTarget = targetName and targetName:gsub(" %[Lv%. %d+%]", "") or nil
     pcall(function() sethiddenproperty(player, "SimulationRadius", math.huge) end)
     pcall(function() player.SimulationRadius = math.huge end)
     for _, mob in ipairs(enemies:GetChildren()) do
-        if BF.BringAllMobs or not targetName or mob.Name == targetName then
+        local cleanMob = mob.Name:gsub(" %[Lv%. %d+%]", "")
+        if BF.BringAllMobs or not cleanTarget or cleanMob == cleanTarget then
             local hum = mob:FindFirstChildOfClass("Humanoid")
             local mhrp = mob:FindFirstChild("HumanoidRootPart")
-            if hum and mhrp and hum.Health > 0 and (mhrp.Position - cf.Position).Magnitude <= radius then
-                mhrp.CFrame = cf
+            if hum and mhrp and hum.Health > 0 and (mhrp.Position - anchorPos).Magnitude <= radius then
+                mhrp.CFrame = anchorCF
                 mhrp.CanCollide = false
                 hum.WalkSpeed = 0
                 hum.JumpPower = 0
                 mhrp.AssemblyLinearVelocity = Vector3.zero
                 mhrp.AssemblyAngularVelocity = Vector3.zero
+                local anim = hum:FindFirstChildOfClass("Animator")
+                if anim then
+                    for _, tr in ipairs(anim:GetPlayingAnimationTracks()) do
+                        tr:Stop(0)
+                    end
+                end
             end
         end
     end
@@ -1758,10 +1768,18 @@ local function getCurrentQuest()
 end
 
 local lockedFarmMob = nil
+local lastFarmAnchorCF = nil
+local lastFarmAnchorMob = nil
 local function stepFarmLevel()
     local q = getCurrentQuest()
     if not q then return end
     local questName, questId, mobName, mobCF = q[3], q[4], q[5], q[6]
+    if lastFarmAnchorMob ~= mobName then
+        lastFarmAnchorMob = mobName
+        lastFarmAnchorCF = nil
+        lockedFarmMob = nil
+    end
+
     if BF.AutoQuest then
         pcall(function()
             local questUI = player.PlayerGui:FindFirstChild("Main")
@@ -1804,7 +1822,7 @@ local function stepFarmLevel()
     if not target then
         local enemies = workspace:FindFirstChild("Enemies")
         if enemies then
-            local bestD = 2000
+            local bestD = 2500
             for _, mob in ipairs(enemies:GetChildren()) do
                 local cleanName = mob.Name:gsub(" %[Lv%. %d+%]", "")
                 if cleanName == mobName or mob.Name == mobName then
@@ -1822,21 +1840,31 @@ local function stepFarmLevel()
 
     if target and target:FindFirstChild("HumanoidRootPart") then
         local eHRP = target.HumanoidRootPart
-        moveToTarget(hrp, hoverAboveCF(eHRP))
-        bringMobs(eHRP.CFrame, target.Name)
+        if not lastFarmAnchorCF or (eHRP.Position - lastFarmAnchorCF.Position).Magnitude > 300 then
+            lastFarmAnchorCF = CFrame.new(eHRP.Position)
+        end
+        local anchorCF = lastFarmAnchorCF
+        local hoverCF = CFrame.new(anchorCF.Position + Vector3.new(0, BF.FarmHeight or 18, 0))
+        moveToTarget(hrp, hoverCF)
+        bringMobs(anchorCF, mobName)
         fastAttack()
         autoSkill()
-    elseif mobCF then
-        local isSubmerged = (mobCF.Position.Y < -200) or (type(questName) == "string" and questName:find("Submerged"))
-        if isSubmerged and hrp.Position.Y > -200 then
-            travelToSubmergedIsland()
-            return
-        end
-        local waitCF = mobCF * CFrame.new(0, BF.FarmHeight or 18, 0)
-        if (hrp.Position - waitCF.Position).Magnitude > 35 then
-            tweenTo(waitCF, BF.TweenSpeed, true)
-        else
-            hrp.CFrame = waitCF
+    else
+        local waitBase = lastFarmAnchorCF or mobCF
+        if waitBase then
+            local distToBase = (hrp.Position - waitBase.Position).Magnitude
+            local isSubmerged = (mobCF and mobCF.Position.Y < -200) or (type(questName) == "string" and questName:find("Submerged"))
+            -- Chỉ gọi đường tắt Tiki NPC khi THỰC SỰ chưa ở gần đảo (chưa thấy mob này & còn cách xa > 2500 studs)
+            if isSubmerged and not lastFarmAnchorCF and distToBase > 2500 and hrp.Position.Y > -200 then
+                travelToSubmergedIsland()
+                return
+            end
+            local waitCF = CFrame.new(waitBase.Position + Vector3.new(0, BF.FarmHeight or 18, 0))
+            if (hrp.Position - waitCF.Position).Magnitude > 35 then
+                tweenTo(waitCF, BF.TweenSpeed, true)
+            else
+                hrp.CFrame = waitCF
+            end
         end
     end
 end
