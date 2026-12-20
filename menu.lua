@@ -649,7 +649,7 @@ local defaults = {
     NoAttackAnim = true, PortalTP = false, InstantTPReset = false,
     AutoFarmNearest = false, AutoFarmBone = false,
     BoatFly = true, AutoPrehistoric = false,
-    WhiteScreen = false, AutoRejoin = true,
+    WhiteScreen = false, AutoRejoin = true, AntiAdmin = false,
     WebhookURL = "https://discord.com/api/webhooks/1583867104355160156/__EIBWSMDwkEQ7KHF_Mp2UCNphEAfbsWbQ7Jhy-tTcGdgYjxBXwyGL4uhSyWUhyZh0Xd", AutoWebhook = true,
 }
 local ConfigFile = "lkimlam_hub_config.json"
@@ -3355,6 +3355,47 @@ MiscTab:CreateToggle({Name="White Screen (AFK 0% GPU)", CurrentValue=BF.WhiteScr
     Callback=function(v) BF.WhiteScreen=v; applyWhiteScreen() end})
 MiscTab:CreateToggle({Name="Auto Rejoin on Disconnect", CurrentValue=BF.AutoRejoin, Flag="ARJ",
     Callback=function(v) BF.AutoRejoin=v end})
+local function checkIsAdmin(plr)
+    if not plr or plr == player then return false end
+    if plr.UserId == game.CreatorId then return true end
+    local ok1, r1 = pcall(function() return plr:GetRankInGroup(2830050) end)
+    if ok1 and type(r1) == "number" and r1 >= 2 then return true end
+    if game.CreatorType == Enum.CreatorType.Group then
+        local ok2, r2 = pcall(function() return plr:GetRankInGroup(game.CreatorId) end)
+        if ok2 and type(r2) == "number" and r2 >= 2 then return true end
+    end
+    return false
+end
+
+local lastAdminHop = 0
+local function handleAdminCheck(plr)
+    if not BF.AntiAdmin or not plr or plr == player then return end
+    if tick() - lastAdminHop < 10 then return end
+    task.spawn(function()
+        if BF.AntiAdmin and checkIsAdmin(plr) then
+            lastAdminHop = tick()
+            pcall(function()
+                Rayfield:Notify({Title="Anti-Admin", Content="Phat hien " .. plr.Name .. " -> Doi server!", Duration=4})
+            end)
+            if BF.AutoWebhook then
+                sendWebhook("Admin Detected!", "Detected **" .. plr.Name .. "** in " .. CurrentSeaName .. " — hopping server.")
+            end
+            task.wait(0.5)
+            serverHop(false)
+        end
+    end)
+end
+
+Players.PlayerAdded:Connect(handleAdminCheck)
+MiscTab:CreateToggle({Name="Anti-Admin (Auto Hop Server)", CurrentValue=BF.AntiAdmin, Flag="AAdm",
+    Callback=function(v)
+        BF.AntiAdmin = v
+        if v then
+            for _, plr in ipairs(Players:GetPlayers()) do
+                handleAdminCheck(plr)
+            end
+        end
+    end})
 MiscTab:CreateSection("Discord Webhook Bot")
 MiscTab:CreateParagraph({
     Title = "Huong dan tao Webhook trong 30s",
