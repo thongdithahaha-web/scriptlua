@@ -695,6 +695,10 @@ local function sendWebhook(title, desc)
     if not reqFn then
         return false, "Executor khong ho tro request()"
     end
+    local fullDesc = tostring(desc or "")
+        .. "\n**Sea:** " .. tostring(CurrentSeaName)
+        .. "\n**PlaceId:** `" .. tostring(PlaceId) .. "`"
+        .. "\n**JobId:** `" .. tostring(game.JobId) .. "`"
     local ok, resp = pcall(function()
         return reqFn({
             Url = BF.WebhookURL,
@@ -703,8 +707,8 @@ local function sendWebhook(title, desc)
             Body = HttpService:JSONEncode({
                 username = "lkimlam hub",
                 embeds = {{
-                    title = title,
-                    description = desc,
+                    title = tostring(title or "lkimlam hub"),
+                    description = fullDesc,
                     color = 14429510
                 }}
             })
