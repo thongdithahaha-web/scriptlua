@@ -649,7 +649,7 @@ local defaults = {
     NoAttackAnim = true, PortalTP = false, InstantTPReset = false,
     AutoFarmNearest = false, AutoFarmBone = false,
     BoatFly = true, AutoPrehistoric = false,
-    WhiteScreen = false, AutoRejoin = true, AntiAdmin = false,
+    WhiteScreen = false, AutoRejoin = true, AntiAdmin = false, AutoExecOnHop = true,
     WebhookURL = "https://discord.com/api/webhooks/1583867104355160156/__EIBWSMDwkEQ7KHF_Mp2UCNphEAfbsWbQ7Jhy-tTcGdgYjxBXwyGL4uhSyWUhyZh0Xd", AutoWebhook = true,
 }
 local ConfigFile = "lkimlam_hub_config.json"
@@ -718,6 +718,24 @@ local function sendWebhook(title, desc)
     return true, "OK"
 end
 
+local queuedOnTeleport = false
+local function queueScriptOnTeleport()
+    if not BF.AutoExecOnHop or queuedOnTeleport then return end
+    local qfn = queue_on_teleport or queueonteleport or (syn and syn.queue_on_teleport)
+    if not qfn then return end
+    queuedOnTeleport = true
+    if BF.AutoSaveConfig then saveConfig() end
+    pcall(function()
+        qfn('repeat task.wait() until game:IsLoaded(); loadstring(game:HttpGet("https://raw.githubusercontent.com/thongdithahaha-web/scriptlua/main/menu.lua", true))()')
+    end)
+end
+
+player.OnTeleport:Connect(function(state)
+    if state == Enum.TeleportState.Started then
+        queueScriptOnTeleport()
+    end
+end)
+
 local function serverHop(lowPlayer)
     local ok, req = pcall(function()
         return game:HttpGet("https://games.roblox.com/v1/games/"..PlaceId.."/servers/Public?sortOrder=Asc&limit=100")
@@ -732,6 +750,7 @@ local function serverHop(lowPlayer)
         end
     end
     if #servers == 0 then return end
+    queueScriptOnTeleport()
     if lowPlayer then
         table.sort(servers, function(a, b) return a.playing < b.playing end)
         TeleportService:TeleportToPlaceInstance(PlaceId, servers[1].id, player)
@@ -3471,6 +3490,7 @@ pcall(function()
     if overlay then
         overlay.ChildAdded:Connect(function(child)
             if BF.AutoRejoin and child.Name == "ErrorPrompt" then
+                queueScriptOnTeleport()
                 task.wait(1.5)
                 TeleportService:TeleportToPlaceInstance(PlaceId, game.JobId, player)
             end
@@ -3502,6 +3522,8 @@ MiscTab:CreateToggle({Name="White Screen (AFK 0% GPU)", CurrentValue=BF.WhiteScr
     Callback=function(v) BF.WhiteScreen=v; applyWhiteScreen() end})
 MiscTab:CreateToggle({Name="Auto Rejoin on Disconnect", CurrentValue=BF.AutoRejoin, Flag="ARJ",
     Callback=function(v) BF.AutoRejoin=v end})
+MiscTab:CreateToggle({Name="Auto Execute After Hop (queue_on_teleport)", CurrentValue=BF.AutoExecOnHop, Flag="AEHop",
+    Callback=function(v) BF.AutoExecOnHop=v end})
 local function checkIsAdmin(plr)
     if not plr or plr == player then return false end
     if plr.UserId == game.CreatorId then return true end
