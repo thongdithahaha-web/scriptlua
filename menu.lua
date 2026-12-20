@@ -225,9 +225,11 @@ do
             if dragging and (i.UserInputType == Enum.UserInputType.MouseMovement or i.UserInputType == Enum.UserInputType.Touch) then
                 local d = i.Position - dragStart
                 local curVP = workspace.CurrentCamera and workspace.CurrentCamera.ViewportSize or vp
-                local nx = math.clamp(startPos.X.Offset + d.X, -w + 80, curVP.X - 80)
-                local ny = math.clamp(startPos.Y.Offset + d.Y, 0, curVP.Y - 40)
-                main.Position = UDim2.new(startPos.X.Scale, nx, startPos.Y.Scale, ny)
+                local originX = startPos.X.Scale * curVP.X + startPos.X.Offset
+                local originY = startPos.Y.Scale * curVP.Y + startPos.Y.Offset
+                local nx = math.clamp(originX + d.X, -w + 80, curVP.X - 80)
+                local ny = math.clamp(originY + d.Y, 0, curVP.Y - 40)
+                main.Position = UDim2.new(0, nx, 0, ny)
             end
         end)
 
