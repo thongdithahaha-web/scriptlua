@@ -124,7 +124,7 @@ do
         top.BorderSizePixel = 0
 
         local title = Instance.new("TextLabel", top)
-        title.Size = UDim2.new(1, -120, 1, 0)
+        title.Size = UDim2.new(1, -135, 1, 0)
         title.Position = UDim2.new(0, 14, 0, 0)
         title.BackgroundTransparency = 1
         title.Font = Enum.Font.GothamBold
@@ -142,12 +142,12 @@ do
 
         local uiLocked = false
         local lockBtn = Instance.new("TextButton", top)
-        lockBtn.Size = UDim2.new(0, 32, 0, 26)
-        lockBtn.Position = UDim2.new(1, -108, 0.5, -13)
+        lockBtn.Size = UDim2.new(0, 46, 0, 26)
+        lockBtn.Position = UDim2.new(1, -122, 0.5, -13)
         lockBtn.BackgroundColor3 = Color3.fromRGB(36, 36, 48)
-        lockBtn.Text = "🔓"
+        lockBtn.Text = "OPEN"
         lockBtn.Font = Enum.Font.GothamBold
-        lockBtn.TextSize = 13
+        lockBtn.TextSize = 10
         lockBtn.TextColor3 = Color3.fromRGB(240, 240, 245)
         Instance.new("UICorner", lockBtn).CornerRadius = UDim.new(0, 6)
 
@@ -184,7 +184,7 @@ do
                     tapStart = nil
                     if dist <= 8 then
                         if uiLocked and not allowWhenLocked then
-                            Rayfield:Notify({Title = "UI Locked", Content = "Bam 🔒 tren goc de mo khoa!", Duration = 1.5})
+                            Rayfield:Notify({Title = "UI Locked", Content = "Bam nut LOCK tren goc de mo khoa!", Duration = 1.5})
                             return
                         end
                         onTap()
@@ -195,7 +195,7 @@ do
 
         bindSafeTap(lockBtn, true, function()
             uiLocked = not uiLocked
-            lockBtn.Text = uiLocked and "🔒" or "🔓"
+            lockBtn.Text = uiLocked and "LOCK" or "OPEN"
             lockBtn.BackgroundColor3 = uiLocked and Color3.fromRGB(220, 45, 70) or Color3.fromRGB(36, 36, 48)
             Rayfield:Notify({Title = "lkimlam hub", Content = uiLocked and "Menu LOCKED (Anti-Misclick ON)" or "Menu UNLOCKED", Duration = 2})
         end)
@@ -1054,6 +1054,51 @@ local function getSubmergedCF()
     return CFrame.new(10800, -1800, 9500)
 end
 
+local function clickSubmarineDialogue()
+    pcall(function()
+        local main = player.PlayerGui:FindFirstChild("Main")
+        local dlg = main and main:FindFirstChild("Dialogue")
+        if dlg and dlg.Visible then
+            for _, optName in ipairs({"Option1", "Option2", "Option3"}) do
+                local btn = dlg:FindFirstChild(optName, true)
+                if btn and btn:IsA("TextButton") and btn.Visible then
+                    local txt = (btn.Text or ""):lower()
+                    if txt:find("yes") or txt:find("có") or txt:find("co") or txt:find("go")
+                       or txt:find("travel") or txt:find("submerged") or txt:find("đồng ý") or optName == "Option1" then
+                        if firesignal then
+                            pcall(function() firesignal(btn.MouseButton1Click) end)
+                            pcall(function() firesignal(btn.Activated) end)
+                        end
+                        if getconnections then
+                            for _, conn in ipairs(getconnections(btn.MouseButton1Click)) do
+                                pcall(function() conn:Fire() end)
+                            end
+                        end
+                        break
+                    end
+                end
+            end
+        end
+    end)
+end
+
+local function invokeSubmarineRemotes()
+    pcall(function()
+        local net = RS:FindFirstChild("Modules") and RS.Modules:FindFirstChild("Net")
+        if net then
+            for _, rfName in ipairs({"RF/SubmarineWorkerSpeak", "RF/SubmarineTransportation"}) do
+                local rf = net:FindFirstChild(rfName)
+                if rf and rf:IsA("RemoteFunction") then
+                    for _, arg in ipairs({"AskToGoToSubmergedIsland", "TravelToSubmergedIsland", "GoToSubmergedIsland", "Travel"}) do
+                        pcall(function() rf:InvokeServer(arg) end)
+                    end
+                end
+            end
+        end
+    end)
+    pcall(function() CommF:InvokeServer("TravelToSubmergedIsland") end)
+end
+
 local lastSubmarineAttempt = 0
 local function travelToSubmergedIsland()
     local hrp = getHRP()
@@ -1064,35 +1109,68 @@ local function travelToSubmergedIsland()
     end
     if tick() - lastSubmarineAttempt < 10 then return end
     lastSubmarineAttempt = tick()
-    -- Try direct Tiki Submarine Worker remote first
+
+    -- 1) Thử remote tàu ngầm trực tiếp trước
+    invokeSubmarineRemotes()
+    for _ = 1, 5 do
+        task.wait(0.2)
+        clickSubmarineDialogue()
+        hrp = getHRP()
+        if not hrp or hrp.Position.Y < -200 then return end
+    end
+
+    -- 2) Bay thẳng tới NPC Submarine Worker ở Tiki Outpost (không dùng portal)
+    local worker = nil
+    local npcs = workspace:FindFirstChild("NPCs")
+    if npcs then
+        for _, n in ipairs(npcs:GetChildren()) do
+            local nl = n.Name:lower()
+            if nl:find("submarine") or nl:find("worker") then
+                worker = n; break
+            end
+        end
+    end
+    local targetCF = (worker and worker:FindFirstChild("HumanoidRootPart") and worker.HumanoidRootPart.CFrame)
+        or CFrame.new(-16270, 25, 1380)
+    tweenTo(targetCF * CFrame.new(0, 3, 4), BF.IslandFlySpeed, true)
+
+    -- 3) Kích hoạt ProximityPrompt / ClickDetector / Dialogue / Remote tại NPC
     pcall(function()
-        local net = RS:FindFirstChild("Modules") and RS.Modules:FindFirstChild("Net")
-        local subRF = net and net:FindFirstChild("RF/SubmarineWorkerSpeak")
-        if subRF then subRF:InvokeServer("AskToGoToSubmergedIsland") end
+        if worker then
+            for _, d in ipairs(worker:GetDescendants()) do
+                if d:IsA("ProximityPrompt") and fireproximityprompt then
+                    pcall(function() fireproximityprompt(d) end)
+                elseif d:IsA("ClickDetector") and fireclickdetector then
+                    pcall(function() fireclickdetector(d) end)
+                end
+            end
+        end
+        -- Quét thêm ProximityPrompt quanh khu vực bến tàu ngầm (< 30 studs)
+        local curHRP = getHRP()
+        if curHRP and fireproximityprompt then
+            for _, d in ipairs(workspace:GetDescendants()) do
+                if d:IsA("ProximityPrompt") and d.Parent and d.Parent:IsA("BasePart") then
+                    if (curHRP.Position - d.Parent.Position).Magnitude < 30 then
+                        pcall(function() fireproximityprompt(d) end)
+                    end
+                end
+            end
+        end
     end)
-    pcall(function() CommF:InvokeServer("TravelToSubmergedIsland") end)
-    task.wait(0.4)
+    invokeSubmarineRemotes()
+
+    -- 4) Chờ tối đa 2.5s để game tự chuyển cảnh/dịch chuyển + tự bấm Yes/Có trên hộp thoại
+    for _ = 1, 12 do
+        task.wait(0.2)
+        clickSubmarineDialogue()
+        hrp = getHRP()
+        if not hrp or hrp.Position.Y < -200 then return end
+    end
+
+    -- 5) Fallback cuối cùng: bay lặn trực tiếp xuống đáy biển nếu NPC không phản hồi
     hrp = getHRP()
     if hrp and hrp.Position.Y > -200 then
-        -- Fly directly to Submarine Worker NPC at Tiki Outpost (skipPortal = true)
-        local npcs = workspace:FindFirstChild("NPCs")
-        local worker = npcs and npcs:FindFirstChild("Submarine Worker")
-        local targetCF = (worker and worker:FindFirstChild("HumanoidRootPart") and worker.HumanoidRootPart.CFrame)
-            or CFrame.new(-16270, 25, 1380)
-        tweenTo(targetCF * CFrame.new(0, 3, 4), BF.IslandFlySpeed, true)
-        pcall(function()
-            local net = RS:FindFirstChild("Modules") and RS.Modules:FindFirstChild("Net")
-            local subRF = net and net:FindFirstChild("RF/SubmarineWorkerSpeak")
-            if subRF then subRF:InvokeServer("AskToGoToSubmergedIsland") end
-            local pp = worker and worker:FindFirstChildWhichIsA("ProximityPrompt", true)
-            if pp and fireproximityprompt then fireproximityprompt(pp) end
-        end)
-        task.wait(0.5)
-        hrp = getHRP()
-        if hrp and hrp.Position.Y > -200 then
-            -- Dive directly underwater to Submerged Island (skipPortal = true)
-            tweenTo(getSubmergedCF(), BF.IslandFlySpeed, true)
-        end
+        tweenTo(getSubmergedCF(), BF.IslandFlySpeed, true)
     end
 end
 
