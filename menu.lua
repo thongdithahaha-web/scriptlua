@@ -509,6 +509,9 @@ do
                 listFrame.AutomaticCanvasSize = Enum.AutomaticSize.Y
                 listFrame.CanvasSize = UDim2.new(0, 0, 0, 0)
                 Instance.new("UICorner", listFrame).CornerRadius = UDim.new(0, 6)
+                local lfPad = Instance.new("UIPadding", listFrame)
+                lfPad.PaddingTop = UDim.new(0, 4); lfPad.PaddingBottom = UDim.new(0, 4)
+                lfPad.PaddingLeft = UDim.new(0, 4); lfPad.PaddingRight = UDim.new(0, 4)
                 local lfLayout = Instance.new("UIListLayout", listFrame)
                 lfLayout.Padding = UDim.new(0, 3)
 
@@ -520,9 +523,10 @@ do
                     for _, opt in ipairs(options) do
                         local ob = Instance.new("TextButton", listFrame)
                         ob.Size = UDim2.new(1, 0, 0, 26)
-                        ob.BackgroundColor3 = Color3.fromRGB(32, 32, 44)
-                        ob.Font = Enum.Font.Gotham; ob.TextSize = 11
-                        ob.TextColor3 = Color3.fromRGB(230, 230, 240)
+                        ob.BackgroundColor3 = Color3.fromRGB(36, 36, 50)
+                        ob.Font = Enum.Font.GothamSemibold; ob.TextSize = 11
+                        ob.TextColor3 = Color3.fromRGB(240, 240, 250)
+                        ob.ZIndex = 6
                         ob.Text = tostring(opt)
                         Instance.new("UICorner", ob).CornerRadius = UDim.new(0, 5)
                         bindSafeTap(ob, false, function()
@@ -584,11 +588,20 @@ local CommE   = Remotes:FindFirstChild("CommE")
 local newcclosure = newcclosure or function(f) return f end
 local checkcaller = checkcaller or function() return false end
 
--- Sea detection
+-- Sea detection (supports new Sea 3 / Submerged PlaceIds)
 local PlaceId = game.PlaceId
 local Sea1 = (PlaceId == 2753915549)
 local Sea2 = (PlaceId == 4442272183)
 local Sea3 = (PlaceId == 7449423635)
+if not (Sea1 or Sea2 or Sea3) then
+    local map = workspace:FindFirstChild("Map")
+    local wo = workspace:FindFirstChild("_WorldOrigin")
+    local locs = wo and wo:FindFirstChild("Locations")
+    if (map and (map:FindFirstChild("Tiki Outpost") or map:FindFirstChild("Turtle") or map:FindFirstChild("Submerged Island")))
+       or (locs and (locs:FindFirstChild("Tiki Outpost") or locs:FindFirstChild("Floating Turtle") or locs:FindFirstChild("Submerged Island"))) then
+        Sea3 = true
+    end
+end
 local CurrentSeaName = Sea1 and "First Sea" or (Sea2 and "Second Sea" or (Sea3 and "Third Sea" or "Unknown Sea"))
 
 -- =====================================================================
