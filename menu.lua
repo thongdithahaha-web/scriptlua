@@ -1778,6 +1778,32 @@ end
 -- =====================================================================
 -- AUTO BUY
 -- =====================================================================
+local function rollRandomFruitRemote(showNotify)
+    local resMsg = "Sent roll request"
+    local ok, res = pcall(function()
+        CommF:InvokeServer("Cousin", "Check")
+        return CommF:InvokeServer("Cousin", "Buy")
+    end)
+    if ok and res ~= nil then
+        resMsg = tostring(res)
+    end
+    pcall(function()
+        local net = RS:FindFirstChild("Modules") and RS.Modules:FindFirstChild("Net")
+        local gachaRF = net and net:FindFirstChild("RF/GachaNetwork")
+        if gachaRF and gachaRF:IsA("RemoteFunction") then
+            gachaRF:InvokeServer("Buy")
+        end
+    end)
+    if showNotify then
+        Rayfield:Notify({Title="Random Fruit (Any Distance)", Content=resMsg, Duration=4})
+    end
+    if BF.AutoStoreFruit then
+        task.delay(0.5, function()
+            pcall(function() CommF:InvokeServer("StoreAllFruit") end)
+        end)
+    end
+end
+
 local lastBuy = 0
 local function stepAutoBuy()
     if not BF.AutoBuy then return end
@@ -1787,7 +1813,7 @@ local function stepAutoBuy()
     if BF.AutoBuyGeppo then pcall(function() CommF:InvokeServer("BuyHaki", "Geppo") end) end
     if BF.AutoBuySoru then pcall(function() CommF:InvokeServer("BuyHaki", "Soru") end) end
     if BF.AutoBuyKen then pcall(function() CommF:InvokeServer("KenTalk", "Buy") end) end
-    if BF.AutoRandomFruit then pcall(function() CommF:InvokeServer("Cousin", "Buy") end) end
+    if BF.AutoRandomFruit then rollRandomFruitRemote(false) end
     if BF.AutoRandomBone then pcall(function() CommF:InvokeServer("Bones", "Buy", 1, 1) end) end
     if BF.AutoLegendarySword then
         for i = 1, 3 do pcall(function() CommF:InvokeServer("LegendarySwordDealer", tostring(i)) end) end
@@ -3147,8 +3173,8 @@ BuyTab:CreateToggle({Name="Auto Buy Soru (Flash Step)", CurrentValue=BF.AutoBuyS
     Callback=function(v) BF.AutoBuySoru=v end})
 BuyTab:CreateToggle({Name="Auto Random Fruit (Cousin)", CurrentValue=BF.AutoRandomFruit, Flag="ABRF",
     Callback=function(v) BF.AutoRandomFruit=v end})
-BuyTab:CreateButton({Name="Roll Random Fruit Now", Callback=function()
-    pcall(function() CommF:InvokeServer("Cousin", "Buy") end)
+BuyTab:CreateButton({Name="Roll Random Fruit Now (Any Distance)", Callback=function()
+    rollRandomFruitRemote(true)
 end})
 BuyTab:CreateToggle({Name="Auto Random Bone (Death King)", CurrentValue=BF.AutoRandomBone, Flag="ABBone",
     Callback=function(v) BF.AutoRandomBone=v end})
@@ -3388,6 +3414,9 @@ FruitTab:CreateToggle({Name="Auto Store Fruit", CurrentValue=BF.AutoStoreFruit, 
 FruitTab:CreateToggle({Name="Auto Store Inventory", CurrentValue=BF.AutoStoreInventory, Flag="ASI",
     Callback=function(v) BF.AutoStoreInventory=v end})
 FruitTab:CreateButton({Name="Store All Fruit Now", Callback=storeAllFruit})
+FruitTab:CreateButton({Name="Roll Random Fruit (Any Distance)", Callback=function()
+    rollRandomFruitRemote(true)
+end})
 FruitTab:CreateToggle({Name="Fruit Hop (No Fruit)", CurrentValue=BF.FruitServerHop, Flag="FSH",
     Callback=function(v) BF.FruitServerHop=v end})
 FruitTab:CreateButton({Name="Hop Low-Player Server", Confirm=true, Callback=function() serverHop(true) end})
