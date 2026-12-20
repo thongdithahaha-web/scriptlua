@@ -3296,6 +3296,25 @@ FruitTab:CreateButton({Name="Hop Random Server", Confirm=true, Callback=function
 FruitTab:CreateButton({Name="Rejoin Server", Confirm=true, Callback=function()
     TeleportService:TeleportToPlaceInstance(PlaceId, game.JobId, player)
 end})
+FruitTab:CreateSection("JobId (Join Server by ID)")
+local targetJobId = ""
+FruitTab:CreateInput({Name="Server JobId", PlaceholderText="Dan JobId vao day...",
+    RemoveTextAfterFocusLost=false, Callback=function(t) targetJobId = tostring(t or ""):gsub("%s+", "") end})
+FruitTab:CreateButton({Name="Join JobId", Confirm=true, Callback=function()
+    if targetJobId ~= "" then
+        TeleportService:TeleportToPlaceInstance(PlaceId, targetJobId, player)
+    else
+        Rayfield:Notify({Title="Server Hop", Content="Chua nhap JobId!", Duration=3})
+    end
+end})
+FruitTab:CreateButton({Name="Copy Current JobId", Callback=function()
+    if setclipboard then
+        setclipboard(tostring(game.JobId))
+        Rayfield:Notify({Title="JobId", Content="Da copy JobId hien tai!", Duration=2})
+    else
+        Rayfield:Notify({Title="JobId", Content=tostring(game.JobId), Duration=5})
+    end
+end})
 FruitTab:CreateSlider({Name="Sniper Range", Range={500,5000}, Increment=50, CurrentValue=BF.SniperRange, Flag="SR",
     Callback=function(v) BF.SniperRange=v end})
 
@@ -3438,6 +3457,12 @@ MiscTab:CreateButton({Name="Reset Config to Default", Confirm=true, Callback=fun
     for k, v in pairs(defaults) do BF[k] = v end
     saveConfig()
     Rayfield:Notify({Title="lkimlam hub", Content="Config reset! Re-execute script to refresh UI.", Duration=4})
+end})
+MiscTab:CreateSection("Server Hop")
+MiscTab:CreateButton({Name="Hop Low-Player Server", Confirm=true, Callback=function() serverHop(true) end})
+MiscTab:CreateButton({Name="Hop Random Server", Confirm=true, Callback=function() serverHop(false) end})
+MiscTab:CreateButton({Name="Rejoin Server", Confirm=true, Callback=function()
+    TeleportService:TeleportToPlaceInstance(PlaceId, game.JobId, player)
 end})
 
 -- =====================================================================
