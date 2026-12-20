@@ -597,7 +597,7 @@ local BF = getgenv().BF
 
 local defaults = {
     -- Farm
-    AutoFarm = false, FarmMode = "Level", SelectWeapon = "Melee",
+    AutoFarm = false, FarmMode = "Level", SelectWeapon = "Melee", SpecificWeapon = "Auto (By Type)",
     AutoQuest = true, BringMob = true, SuperBringMob = true, BringRadius = 600, BringAllMobs = false,
     FastAttack = true, AttackDelay = 0.03, FarmHeight = 18,
     AutoChest = false, AutoChestHop = false, ChestRadius = 800, ChestDelay = 0.35,
@@ -1528,13 +1528,24 @@ local function equipWeapon()
     local bp = player:FindFirstChild("Backpack")
     if not char or not hum or not bp then return end
 
+    if BF.SpecificWeapon and BF.SpecificWeapon ~= "" and BF.SpecificWeapon ~= "Auto (By Type)" then
+        local eq = char:FindFirstChildOfClass("Tool")
+        if eq and eq.Name == BF.SpecificWeapon then return end
+        local specTool = bp:FindFirstChild(BF.SpecificWeapon)
+        if specTool and specTool:IsA("Tool") then
+            pcall(function() hum:EquipTool(specTool) end)
+            return
+        end
+    end
+
     local function matchesType(t)
         if not t:IsA("Tool") then return false end
         if BF.SelectWeapon == "Melee" then
             return t.ToolTip == "Melee" or t.Name:find("Godhuman") or t.Name:find("Sanguine")
                 or t.Name:find("Dragon") or t.Name:find("Sharkman") or t.Name:find("Electric")
                 or t.Name:find("Death Step") or t.Name:find("Superhuman") or t.Name:find("Combat")
-                or t.Name:find("Dark Step") or t.Name:find("Water Kung Fu")
+                or t.Name:find("Dark Step") or t.Name:find("Water Kung Fu") or t.Name:find("Talon")
+                or t.Name:find("Karate") or t.Name:find("Claw") or t.Name:find("Step")
         elseif BF.SelectWeapon == "Sword" then
             return t.ToolTip == "Sword"
         elseif BF.SelectWeapon == "Blox Fruit" then
@@ -2977,6 +2988,27 @@ FarmTab:CreateDropdown({Name="Mastery Finish Weapon", Options={"Blox Fruit","Gun
     CurrentOption={BF.MasteryWeapon}, Flag="MWep", Callback=function(v) BF.MasteryWeapon=unwrapDropdown(v) end})
 FarmTab:CreateDropdown({Name="Weapon", Options={"Melee","Sword","Blox Fruit","Gun"},
     CurrentOption={BF.SelectWeapon}, Flag="Wep", Callback=function(v) BF.SelectWeapon=unwrapDropdown(v) end})
+local function getOwnedWeapons()
+    local list = {"Auto (By Type)"}
+    local seen = {}
+    local function scan(container)
+        if not container then return end
+        for _, t in ipairs(container:GetChildren()) do
+            if t:IsA("Tool") and not seen[t.Name] then
+                seen[t.Name] = true
+                table.insert(list, t.Name)
+            end
+        end
+    end
+    scan(player.Character)
+    scan(player:FindFirstChild("Backpack"))
+    return list
+end
+local specWepDrop = FarmTab:CreateDropdown({Name="Specific Weapon", Options=getOwnedWeapons(),
+    CurrentOption={BF.SpecificWeapon}, Flag="SpecWep", Callback=function(v) BF.SpecificWeapon=unwrapDropdown(v) end})
+FarmTab:CreateButton({Name="Refresh Weapon List", Callback=function()
+    pcall(function() specWepDrop:Refresh(getOwnedWeapons(), true) end)
+end})
 FarmTab:CreateSlider({Name="Attack Delay", Range={0.01,0.25}, Increment=0.01,
     CurrentValue=BF.AttackDelay, Flag="AD", Callback=function(v) BF.AttackDelay=v end})
 FarmTab:CreateSlider({Name="Farm Height (Above Head)", Range={6,40}, Increment=1,
