@@ -600,7 +600,7 @@ local defaults = {
     AutoFarm = false, FarmMode = "Level", SelectWeapon = "Melee", SpecificWeapon = "Auto (By Type)",
     AutoQuest = true, BringMob = true, SuperBringMob = true, BringRadius = 600, BringAllMobs = false,
     FastAttack = true, AttackDelay = 0.03, FarmHeight = 18,
-    AutoChest = false, AutoChestHop = false, ChestRadius = 800, ChestDelay = 0.35,
+    AutoChest = false, AutoChestInstantTP = false, AutoChestHop = false, ChestRadius = 800, ChestDelay = 0.35,
     -- Boss / Sea / Mat
     AutoBoss = false, SelectedBoss = "Nearest", AutoBossHop = false,
     AutoSeaBeast = false, AutoMaterial = false, SelectedMaterial = "Leather",
@@ -1752,7 +1752,15 @@ local function stepAutoChest()
             local d = (hrp.Position - part.Position).Magnitude
             if d < BF.ChestRadius then
                 lastChest = tick()
-                tweenTo(CFrame.new(part.Position + Vector3.new(0, 2, 0)))
+                local chestCF = CFrame.new(part.Position + Vector3.new(0, 2, 0))
+                if BF.AutoChestInstantTP then
+                    stopTween()
+                    hrp.CFrame = chestCF
+                    hrp.AssemblyLinearVelocity = Vector3.zero
+                    task.wait(0.05)
+                else
+                    tweenTo(chestCF, BF.TweenSpeed, true)
+                end
                 if firetouchinterest then
                     pcall(function()
                         firetouchinterest(hrp, part, 0)
@@ -2450,27 +2458,116 @@ local function stepSpecialQuests()
         end
     end
 
-    if BF.AutoSoulGuitar and enemies then
-        pcall(function() CommF:InvokeServer("gravestoneEvent", 2) end)
-        for _, mob in ipairs(enemies:GetChildren()) do
-            if mob.Name == "Living Zombie" then
-                local hum = mob:FindFirstChildOfClass("Humanoid")
-                local mhrp = mob:FindFirstChild("HumanoidRootPart")
-                if hum and hum.Health > 0 and mhrp then
-                    equipWeapon(); enableHaki()
-                    moveToTarget(hrp, hoverAboveCF(mhrp))
-                    bringMobs(mhrp.CFrame, "Living Zombie")
-                    fastAttack(); autoSkill()
-                    return
+    if BF.AutoSoulGuitar then
+        -- Bước 1: Cầu nguyện bia mộ (Full Moon)
+        if tick() - (getgenv().BF_LastSGStep or 0) > 4 then
+            getgenv().BF_LastSGStep = tick()
+            pcall(function() CommF:InvokeServer("gravestoneEvent", 2) end)
+            pcall(function() CommF:InvokeServer("soulGuitarBuy", true) end)
+        end
+        -- Bước 2: Gom & diệt 6 Living Zombie cùng lúc tại Haunted Castle
+        if enemies then
+            local zombies = {}
+            for _, mob in ipairs(enemies:GetChildren()) do
+                if mob.Name == "Living Zombie" then
+                    local hum = mob:FindFirstChildOfClass("Humanoid")
+                    local mhrp = mob:FindFirstChild("HumanoidRootPart")
+                    if hum and hum.Health > 0 and mhrp then
+                        table.insert(zombies, mob)
+                    end
                 end
             end
+            if #zombies > 0 then
+                local anchor = zombies[1].HumanoidRootPart
+                equipWeapon(); enableHaki()
+                moveToTarget(hrp, hoverAboveCF(anchor))
+                bringMobs(anchor.CFrame, "Living Zombie")
+                fastAttack(); autoSkill()
+                return
+            end
         end
+        -- Bước 3 & 4: Kích hoạt biển báo / bảng màu / nến / cúp trong Haunted Castle
+        pcall(function()
+            local map = workspace:FindFirstChild("Map")
+            local hc = map and map:FindFirstChild("Haunted Castle")
+            if hc then
+                for _, d in ipairs(hc:GetDescendants()) do
+                    local nl = d.Name:lower()
+                    if nl:find("tablet") or nl:find("segment") or nl:find("sign") or nl:find("trophy") or nl:find("candle") then
+                        local cd = d:FindFirstChildOfClass("ClickDetector") or (d:IsA("ClickDetector") and d)
+                        local pp = d:FindFirstChildOfClass("ProximityPrompt") or (d:IsA("ProximityPrompt") and d)
+                        if cd and fireclickdetector then
+                            pcall(function() fireclickdetector(cd) end)
+                        end
+                        if pp and fireproximityprompt then
+                            pcall(function() fireproximityprompt(pp) end)
+                        end
+                    end
+                end
+            end
+        end)
     end
 
     if BF.AutoCDK then
-        pcall(function() CommF:InvokeServer("CDKQuest", "Progress", "Good") end)
-        pcall(function() CommF:InvokeServer("CDKQuest", "Progress", "Evil") end)
-        pcall(function() CommF:InvokeServer("EliteHunter") end)
+        -- Bước 1: Kiểm tra & khởi động tiến độ 2 cuộn giấy Good (Tushita) & Evil (Yama)
+        if tick() - (getgenv().BF_LastCDKStep or 0) > 4 then
+            getgenv().BF_LastCDKStep = tick()
+            pcall(function() CommF:InvokeServer("CDKQuest", "Progress", "Good") end)
+            pcall(function() CommF:InvokeServer("CDKQuest", "Progress", "Evil") end)
+            pcall(function() CommF:InvokeServer("CDKQuest", "StartTrial", "Good") end)
+            pcall(function() CommF:InvokeServer("CDKQuest", "StartTrial", "Evil") end)
+            pcall(function() CommF:InvokeServer("EliteHunter") end)
+        end
+        -- Bước 2: Xử lý HellDimension / HeavenlyDimension (thắp đuốc + diệt quái + thoát cổng)
+        local map = workspace:FindFirstChild("Map")
+        local dim = map and (map:FindFirstChild("HellDimension") or map:FindFirstChild("HeavenlyDimension"))
+        if dim then
+            for _, d in ipairs(dim:GetDescendants()) do
+                if d:IsA("ProximityPrompt") and fireproximityprompt then
+                    local p = d.Parent
+                    if p and p:IsA("BasePart") then
+                        moveToTarget(hrp, p.CFrame * CFrame.new(0, 3, 2))
+                        pcall(function() fireproximityprompt(d) end)
+                        task.wait(0.15)
+                    end
+                end
+            end
+            if enemies then
+                for _, mob in ipairs(enemies:GetChildren()) do
+                    local hum = mob:FindFirstChildOfClass("Humanoid")
+                    local mhrp = mob:FindFirstChild("HumanoidRootPart")
+                    if hum and hum.Health > 0 and mhrp then
+                        equipWeapon(); enableHaki()
+                        moveToTarget(hrp, hoverAboveCF(mhrp))
+                        bringMobs(mhrp.CFrame, mob.Name)
+                        fastAttack(); autoSkill()
+                        return
+                    end
+                end
+            end
+            local exit = dim:FindFirstChild("Exit", true)
+            if exit and exit:IsA("BasePart") then
+                moveToTarget(hrp, exit.CFrame)
+            end
+            return
+        end
+        -- Bước 3: Diệt Boss CDK / Quái Haze of Misery / Soul Reaper / Cursed Skeleton
+        if enemies then
+            for _, mob in ipairs(enemies:GetChildren()) do
+                local hum = mob:FindFirstChildOfClass("Humanoid")
+                local mhrp = mob:FindFirstChild("HumanoidRootPart")
+                if hum and hum.Health > 0 and mhrp then
+                    local isHaze = mob:FindFirstChild("HazeESP") or mob:FindFirstChild("Hazed")
+                    local isCDKBoss = (mob.Name == "Soul Reaper" or mob.Name == "Cursed Skeleton" or mob.Name == "Cake Queen")
+                    if isHaze or isCDKBoss then
+                        equipWeapon(); enableHaki()
+                        moveToTarget(hrp, hoverAboveCF(mhrp))
+                        fastAttack(); autoSkill()
+                        return
+                    end
+                end
+            end
+        end
     end
 
     if BF.AutoDojo then
@@ -2974,6 +3071,8 @@ FarmTab:CreateToggle({Name="Fast Attack", CurrentValue=BF.FastAttack, Flag="FA",
     Callback=function(v) BF.FastAttack=v end})
 FarmTab:CreateToggle({Name="Auto Chest", CurrentValue=BF.AutoChest, Flag="AC",
     Callback=function(v) BF.AutoChest=v end})
+FarmTab:CreateToggle({Name="Auto Chest Instant TP", CurrentValue=BF.AutoChestInstantTP, Flag="ACITP",
+    Callback=function(v) BF.AutoChestInstantTP=v end})
 FarmTab:CreateToggle({Name="Auto Chest Hop", CurrentValue=BF.AutoChestHop, Flag="ACHop",
     Callback=function(v) BF.AutoChestHop=v end})
 FarmTab:CreateSlider({Name="Chest Radius", Range={100,2500}, Increment=50, CurrentValue=BF.ChestRadius, Flag="CR",
