@@ -607,14 +607,14 @@ local CurrentSeaName = Sea1 and "First Sea" or (Sea2 and "Second Sea" or (Sea3 a
 -- =====================================================================
 -- CONFIG
 -- =====================================================================
-getgenv().BF = getgenv().BF or {}
+getgenv().BF = {}
 local BF = getgenv().BF
 
 local defaults = {
-    -- Farm
+    -- Farm (tat het mac dinh khi khoi dong)
     AutoFarm = false, FarmMode = "Level", SelectWeapon = "Melee", SpecificWeapon = "Auto (By Type)",
-    AutoQuest = true, BringMob = true, SuperBringMob = true, BringRadius = 600, BringAllMobs = false,
-    FastAttack = true, AttackDelay = 0.03, FarmHeight = 18,
+    AutoQuest = false, BringMob = false, SuperBringMob = false, BringRadius = 600, BringAllMobs = false,
+    FastAttack = false, AttackDelay = 0.03, FarmHeight = 18,
     AutoChest = false, AutoChestInstantTP = false, AutoChestHop = false, ChestRadius = 800, ChestDelay = 0.35,
     -- Boss / Sea / Mat
     AutoBoss = false, SelectedBoss = "Nearest", AutoBossHop = false,
@@ -633,39 +633,39 @@ local defaults = {
     AutoRandomBone = false, SelectedStyle = "Godhuman",
     -- Combat & PvP
     Aimbot = false, AimbotFOV = 200, AimbotSmooth = 0.15, SilentAim = false,
-    AutoHaki = true, AutoKen = false, ObservationDodge = false,
+    AutoHaki = false, AutoKen = false, ObservationDodge = false,
     AutoSkill = false, AutoSkillDelay = 0.2,
     AutoKillAura = false, KillAuraRadius = 25,
     AutoBounty = false, BountyRange = 3000,
     -- Player
     WalkSpeed = 16, JumpPower = 50, InfJump = false, SpeedEnabled = false,
-    Noclip = false, SpeedBypass = true, FakeSpeed = 16, WalkOnWater = false,
+    Noclip = false, SpeedBypass = false, FakeSpeed = 16, WalkOnWater = false,
     TweenSpeed = 150, IslandFlySpeed = 200,
     -- ESP
-    ESP = false, ESP_Mob = true, ESP_Player = true, ESP_Fruit = true, ESP_Boss = true, ESP_Chest = false,
-    ESPLine = true, ESPBox = true, ESPHighlight = true, ESPMaxDist = 1500,
+    ESP = false, ESP_Mob = false, ESP_Player = false, ESP_Fruit = false, ESP_Boss = false, ESP_Chest = false,
+    ESPLine = false, ESPBox = false, ESPHighlight = false, ESPMaxDist = 1500,
     -- Stats
     AutoStats = false, StatPriority = "Melee",
     -- Fruit
-    FruitNotifier = true, AutoStoreFruit = true, AdvancedFruitSniper = false,
+    FruitNotifier = false, AutoStoreFruit = false, AdvancedFruitSniper = false,
     FruitNotifyCooldown = 30, SniperRange = 2000,
     AutoStoreInventory = false, FruitServerHop = false,
     -- Race / Awaken / Raid
     AutoRace = false, AutoAwaken = false,
-    AutoRaid = false, AutoTrial = false, AutoRaidKill = true,
+    AutoRaid = false, AutoTrial = false, AutoRaidKill = false,
     SelectedChip = "Flame", AutoBuyChip = false, AutoTradeFruitChip = false,
-    AutoNextRaidIsland = true, AutoTrainV4 = false, AutoPullLever = false, AutoLawRaid = false,
+    AutoNextRaidIsland = false, AutoTrainV4 = false, AutoPullLever = false, AutoLawRaid = false,
     AutoTushita = false, AutoSoulGuitar = false, AutoCDK = false, AutoDojo = false,
     -- Misc
-    SuperLagFix = false, Fullbright = false, AntiCheatSoft = true,
+    SuperLagFix = false, Fullbright = false, AntiCheatSoft = false,
     AntiAFK = true, AntiKick = true, AntiBreak = true,
-    ShowFOV = true, AutoSaveConfig = false,
+    ShowFOV = false, AutoSaveConfig = false,
     -- Pro Upgrades
-    NoAttackAnim = true, PortalTP = false, InstantTPReset = false,
+    NoAttackAnim = false, PortalTP = false, InstantTPReset = false,
     AutoFarmNearest = false, AutoFarmBone = false,
-    BoatFly = true, AutoPrehistoric = false,
-    WhiteScreen = false, AutoRejoin = true, AntiAdmin = false, AutoExecOnHop = true,
-    WebhookURL = "https://discord.com/api/webhooks/1583867104355160156/__EIBWSMDwkEQ7KHF_Mp2UCNphEAfbsWbQ7Jhy-tTcGdgYjxBXwyGL4uhSyWUhyZh0Xd", AutoWebhook = true,
+    BoatFly = false, AutoPrehistoric = false,
+    WhiteScreen = false, AutoRejoin = false, AntiAdmin = false, AutoExecOnHop = false,
+    WebhookURL = "https://discord.com/api/webhooks/1583867104355160156/__EIBWSMDwkEQ7KHF_Mp2UCNphEAfbsWbQ7Jhy-tTcGdgYjxBXwyGL4uhSyWUhyZh0Xd", AutoWebhook = false,
 }
 local ConfigFile = "lkimlam_hub_config.json"
 local function loadConfig()
@@ -803,9 +803,9 @@ local function serverHop(mode)
     end
 end
 
-loadConfig()
+-- Khong tu load trang thai nut cu khi khoi dong; luon bat dau sach voi defaults (OFF)
 for k, v in pairs(defaults) do
-    if BF[k] == nil then BF[k] = v end
+    BF[k] = v
 end
 
 local function unwrapDropdown(v)
