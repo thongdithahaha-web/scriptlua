@@ -659,7 +659,7 @@ local defaults = {
     -- Misc
     SuperLagFix = false, Fullbright = false, AntiCheatSoft = true,
     AntiAFK = true, AntiKick = true, AntiBreak = true,
-    ShowFOV = true, AutoSaveConfig = true,
+    ShowFOV = true, AutoSaveConfig = false,
     -- Pro Upgrades
     NoAttackAnim = true, PortalTP = false, InstantTPReset = false,
     AutoFarmNearest = false, AutoFarmBone = false,
@@ -1015,6 +1015,8 @@ local lastBring = 0
 local ActiveBringCF = nil
 local ActiveBringName = nil
 
+local lastSimRadius = 0
+local lastBringAnimStop = 0
 local function pullMobsNow(cf, targetName)
     if not cf then return end
     local enemies = workspace:FindFirstChild("Enemies")
@@ -1023,8 +1025,13 @@ local function pullMobsNow(cf, targetName)
     local anchorPos = cf.Position
     local anchorCF = CFrame.new(anchorPos)
     local cleanTarget = targetName and targetName:gsub(" %[Lv%. %d+%]", "") or nil
-    pcall(function() sethiddenproperty(player, "SimulationRadius", math.huge) end)
-    pcall(function() player.SimulationRadius = math.huge end)
+    if tick() - lastSimRadius > 1 then
+        lastSimRadius = tick()
+        pcall(function() sethiddenproperty(player, "SimulationRadius", math.huge) end)
+        pcall(function() player.SimulationRadius = math.huge end)
+    end
+    local stopAnim = (tick() - lastBringAnimStop > 0.35)
+    if stopAnim then lastBringAnimStop = tick() end
     for _, mob in ipairs(enemies:GetChildren()) do
         local cleanMob = mob.Name:gsub(" %[Lv%. %d+%]", "")
         if BF.BringAllMobs or not cleanTarget or cleanMob == cleanTarget then
@@ -1037,10 +1044,12 @@ local function pullMobsNow(cf, targetName)
                 hum.JumpPower = 0
                 mhrp.AssemblyLinearVelocity = Vector3.zero
                 mhrp.AssemblyAngularVelocity = Vector3.zero
-                local anim = hum:FindFirstChildOfClass("Animator")
-                if anim then
-                    for _, tr in ipairs(anim:GetPlayingAnimationTracks()) do
-                        tr:Stop(0)
+                if stopAnim then
+                    local anim = hum:FindFirstChildOfClass("Animator")
+                    if anim then
+                        for _, tr in ipairs(anim:GetPlayingAnimationTracks()) do
+                            tr:Stop(0)
+                        end
                     end
                 end
             end
@@ -3068,13 +3077,36 @@ end
 
 local function superLagFix()
     if not BF.SuperLagFix then return end
+    pcall(function()
+        local terrain = workspace:FindFirstChildOfClass("Terrain")
+        if terrain then
+            terrain.WaterWaveSize = 0
+            terrain.WaterWaveSpeed = 0
+            terrain.WaterReflectance = 0
+            terrain.WaterTransparency = 1
+            pcall(function() terrain.Decoration = false end)
+        end
+    end)
+    for _, v in ipairs(Lighting:GetChildren()) do
+        if v:IsA("PostEffect") or v:IsA("Atmosphere") or v:IsA("Clouds") or v:IsA("Sky") then
+            pcall(function() v:Destroy() end)
+        end
+    end
     for _, v in ipairs(workspace:GetDescendants()) do
-        if v:IsA("ParticleEmitter") or v:IsA("Trail") or v:IsA("Smoke") or v:IsA("Fire") or v:IsA("Sparkles") then
-            v.Enabled = false
+        if v:IsA("ParticleEmitter") or v:IsA("Trail") or v:IsA("Smoke") or v:IsA("Fire")
+           or v:IsA("Sparkles") or v:IsA("Beam") or v:IsA("Explosion") then
+            pcall(function() v.Enabled = false; v:Destroy() end)
+        elseif v:IsA("Decal") or v:IsA("Texture") or v:IsA("SurfaceAppearance") then
+            pcall(function() v:Destroy() end)
+        elseif v:IsA("BasePart") then
+            v.Material = Enum.Material.SmoothPlastic
+            v.Reflectance = 0
+            v.CastShadow = false
         end
     end
     Lighting.GlobalShadows = false
     Lighting.FogEnd = 9e9
+    Lighting.Brightness = 1
     pcall(function() settings().Rendering.QualityLevel = Enum.QualityLevel.Level01 end)
 end
 
@@ -3517,15 +3549,29 @@ local function applyWhiteScreen()
 end
 
 local function ultraFPSBoost()
+    local prev = BF.SuperLagFix
+    BF.SuperLagFix = true
     superLagFix()
-    for _, v in ipairs(workspace:GetDescendants()) do
-        if v:IsA("Decal") or v:IsA("Texture") then
-            v.Transparency = 1
-        elseif v:IsA("BasePart") then
-            v.Material = Enum.Material.SmoothPlastic
-            v.Reflectance = 0
+    BF.SuperLagFix = prev
+    pcall(function()
+        local map = workspace:FindFirstChild("Map")
+        if map then
+            for _, v in ipairs(map:GetDescendants()) do
+                if v:IsA("BasePart") and not v.CanCollide then
+                    v.Transparency = 1
+                elseif v:IsA("MeshPart") then
+                    v.TextureID = ""
+                end
+            end
         end
-    end
+    end)
+    pcall(function()
+        local terrain = workspace:FindFirstChildOfClass("Terrain")
+        if terrain then terrain:Clear() end
+    end)
+    pcall(function()
+        Rayfield:Notify({Title="Ultra FPS Boost", Content="Da xoa hieu ung, texture, sky & terrain!", Duration=3})
+    end)
 end
 
 -- Auto Rejoin on disconnect prompt
@@ -3820,6 +3866,9 @@ RunService.Stepped:Connect(function()
 end)
 
 local fpsCounter, currentFPS, lastFPSReset = 0, 60, tick()
+local lastBringRender = 0
+local lastESPRender = 0
+local wasESPOff = true
 RunService.RenderStepped:Connect(function()
     fpsCounter = fpsCounter + 1
     if tick() - lastFPSReset >= 1 then
@@ -3829,8 +3878,20 @@ RunService.RenderStepped:Connect(function()
     end
     if BF.Aimbot then pcall(aimbotLoop) end
     if BF.ObservationDodge then pcall(observationDodge) end
-    if BF.SuperBringMob and ActiveBringCF then pcall(pullMobsNow, ActiveBringCF, ActiveBringName) end
-    pcall(updateESP)
+    if BF.SuperBringMob and ActiveBringCF and tick() - lastBringRender >= 0.05 then
+        lastBringRender = tick()
+        pcall(pullMobsNow, ActiveBringCF, ActiveBringName)
+    end
+    if BF.ESP then
+        wasESPOff = false
+        if tick() - lastESPRender >= 0.05 then
+            lastESPRender = tick()
+            pcall(updateESP)
+        end
+    elseif not wasESPOff then
+        wasESPOff = true
+        pcall(updateESP)
+    end
 end)
 
 task.spawn(function()
