@@ -740,26 +740,51 @@ player.OnTeleport:Connect(function(state)
     end
 end)
 
-local function serverHop(lowPlayer)
+local function serverHop(mode)
     local ok, req = pcall(function()
-        return game:HttpGet("https://games.roblox.com/v1/games/"..PlaceId.."/servers/Public?sortOrder=Asc&limit=100")
+        return game:HttpGet("https://games.roblox.com/v1/games/"..PlaceId.."/servers/Public?sortOrder=Asc&excludeFullGames=true&limit=100")
     end)
     if not ok then return end
     local ok2, data = pcall(function() return HttpService:JSONDecode(req) end)
     if not ok2 or not data or not data.data then return end
     local servers = {}
     for _, s in ipairs(data.data) do
-        if s.playing < s.maxPlayers and s.id ~= game.JobId then
-            table.insert(servers, {id = s.id, playing = s.playing})
+        if type(s.playing) == "number" and type(s.maxPlayers) == "number"
+           and s.playing < s.maxPlayers and s.id ~= game.JobId then
+            table.insert(servers, {
+                id = s.id,
+                playing = s.playing,
+                ping = tonumber(s.ping) or 9999,
+            })
         end
     end
-    if #servers == 0 then return end
-    queueScriptOnTeleport()
-    if lowPlayer then
-        table.sort(servers, function(a, b) return a.playing < b.playing end)
-        TeleportService:TeleportToPlaceInstance(PlaceId, servers[1].id, player)
+    if #servers == 0 then
+        Rayfield:Notify({Title="Server Hop", Content="Khong tim thay server phu hop!", Duration=3})
+        return
+    end
+    local picked
+    if mode == "best" then
+        table.sort(servers, function(a, b)
+            return (a.playing * 10 + a.ping) < (b.playing * 10 + b.ping)
+        end)
+        picked = servers[1]
+    elseif mode == true or mode == "low" then
+        table.sort(servers, function(a, b)
+            if a.playing == b.playing then return a.ping < b.ping end
+            return a.playing < b.playing
+        end)
+        picked = servers[1]
     else
-        TeleportService:TeleportToPlaceInstance(PlaceId, servers[math.random(1, #servers)].id, player)
+        picked = servers[math.random(1, #servers)]
+    end
+    if picked then
+        Rayfield:Notify({
+            Title = "Server Hop",
+            Content = string.format("Vao server: %d nguoi | Ping: %dms", picked.playing, picked.ping),
+            Duration = 3
+        })
+        queueScriptOnTeleport()
+        TeleportService:TeleportToPlaceInstance(PlaceId, picked.id, player)
     end
 end
 
@@ -3442,6 +3467,7 @@ FruitTab:CreateButton({Name="Roll Random Fruit (Any Distance)", Callback=functio
 end})
 FruitTab:CreateToggle({Name="Fruit Hop (No Fruit)", CurrentValue=BF.FruitServerHop, Flag="FSH",
     Callback=function(v) BF.FruitServerHop=v end})
+FruitTab:CreateButton({Name="Hop Best Server (Smooth + Low)", Confirm=true, Callback=function() serverHop("best") end})
 FruitTab:CreateButton({Name="Hop Low-Player Server", Confirm=true, Callback=function() serverHop(true) end})
 FruitTab:CreateButton({Name="Hop Random Server", Confirm=true, Callback=function() serverHop(false) end})
 FruitTab:CreateButton({Name="Rejoin Server", Confirm=true, Callback=function()
@@ -3613,6 +3639,7 @@ MiscTab:CreateButton({Name="Reset Config to Default", Confirm=true, Callback=fun
     Rayfield:Notify({Title="lkimlam hub", Content="Config reset! Re-execute script to refresh UI.", Duration=4})
 end})
 MiscTab:CreateSection("Server Hop")
+MiscTab:CreateButton({Name="Hop Best Server (Smooth + Low)", Confirm=true, Callback=function() serverHop("best") end})
 MiscTab:CreateButton({Name="Hop Low-Player Server", Confirm=true, Callback=function() serverHop(true) end})
 MiscTab:CreateButton({Name="Hop Random Server", Confirm=true, Callback=function() serverHop(false) end})
 MiscTab:CreateButton({Name="Rejoin Server", Confirm=true, Callback=function()
