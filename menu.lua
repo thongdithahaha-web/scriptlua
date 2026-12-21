@@ -588,7 +588,7 @@ local CommE   = Remotes:FindFirstChild("CommE")
 local newcclosure = newcclosure or function(f) return f end
 local checkcaller = checkcaller or function() return false end
 
--- Sea detection (supports new Sea 3 / Submerged PlaceIds)
+-- Sea detection (supports Update 30+ new PlaceIds for Sea 1 / Sea 2 / Sea 3)
 local PlaceId = game.PlaceId
 local Sea1 = (PlaceId == 2753915549)
 local Sea2 = (PlaceId == 4442272183)
@@ -597,9 +597,22 @@ if not (Sea1 or Sea2 or Sea3) then
     local map = workspace:FindFirstChild("Map")
     local wo = workspace:FindFirstChild("_WorldOrigin")
     local locs = wo and wo:FindFirstChild("Locations")
-    if (map and (map:FindFirstChild("Tiki Outpost") or map:FindFirstChild("Turtle") or map:FindFirstChild("Submerged Island")))
-       or (locs and (locs:FindFirstChild("Tiki Outpost") or locs:FindFirstChild("Floating Turtle") or locs:FindFirstChild("Submerged Island"))) then
+    local function hasAny(parent, names)
+        if not parent then return false end
+        for _, n in ipairs(names) do
+            if parent:FindFirstChild(n) then return true end
+        end
+        return false
+    end
+    if hasAny(map, {"Tiki Outpost", "Turtle", "Submerged Island", "Hydra Island"})
+       or hasAny(locs, {"Tiki Outpost", "Floating Turtle", "Submerged Island", "Castle on the Sea"}) then
         Sea3 = true
+    elseif hasAny(map, {"Kingdom of Rose", "Cafe", "Green Zone", "Ice Castle"})
+       or hasAny(locs, {"Kingdom of Rose", "Cafe", "Green Zone", "Forgotten Island"}) then
+        Sea2 = true
+    elseif hasAny(map, {"Jungle", "Windmill", "Pirate Starter", "Marine Starter", "Fountain City", "Magma Village"})
+       or hasAny(locs, {"Jungle", "Starter Island", "Pirate Village", "Fountain City", "Frozen Village", "Marine Fortress"}) then
+        Sea1 = true
     end
 end
 local CurrentSeaName = Sea1 and "First Sea" or (Sea2 and "Second Sea" or (Sea3 and "Third Sea" or "Unknown Sea"))
@@ -2822,9 +2835,26 @@ local function stepAutoIslandSecrets()
     end
     local hrp = getHRP()
     if not hrp then return end
-    if tick() - lastSecretScan >= 1.2 then
+    if tick() - lastSecretScan >= 0.8 then
         lastSecretScan = tick()
-        pcall(triggerNearbySecretInteractions, hrp, 120)
+        local count = triggerNearbySecretInteractions(hrp, 180)
+        if count > 0 then
+            Rayfield:Notify({Title="Island Secrets", Content="Da kich hoat " .. count .. " object!", Duration=2})
+        end
+    end
+    -- Neu co quai/boss secret gan do thi tu danh luon
+    local enemies = workspace:FindFirstChild("Enemies")
+    if enemies then
+        for _, mob in ipairs(enemies:GetChildren()) do
+            local hum = mob:FindFirstChildOfClass("Humanoid")
+            local mhrp = mob:FindFirstChild("HumanoidRootPart")
+            if hum and hum.Health > 0 and mhrp and (hrp.Position - mhrp.Position).Magnitude < 180 then
+                equipWeapon(); enableHaki()
+                moveToTarget(hrp, hoverAboveCF(mhrp))
+                fastAttack(); autoSkill()
+                break
+            end
+        end
     end
 end
 
@@ -3639,13 +3669,15 @@ SeaTab:CreateButton({Name="Travel to First Sea (Bien 1)", Confirm=true, Callback
 end})
 SeaTab:CreateToggle({Name="Auto Interact Nearby Secrets (Sea 1)", CurrentValue=BF.AutoIslandSecrets, Flag="AISec",
     Callback=function(v) BF.AutoIslandSecrets=v end})
-SeaTab:CreateButton({Name="Auto Tour 13 First Sea Islands (Scan)", Confirm=true, Callback=function()
+SeaTab:CreateButton({Name="Auto Tour 13 First Sea Islands (Scan)", Callback=function()
     if not Sea1 then
         Rayfield:Notify({Title="Island Secrets", Content="Ban can o First Sea (Bien 1) truoc!", Duration=4})
         return
     end
+    BF.AutoIslandSecrets = true
     task.spawn(function()
         for _, islName in ipairs(FirstSeaSecretRoute) do
+            if not BF.AutoIslandSecrets then break end
             local cf = Islands[islName]
             if cf then
                 Rayfield:Notify({Title="Secrets Tour", Content="Bay toi: " .. islName, Duration=2})
