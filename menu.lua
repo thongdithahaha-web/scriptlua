@@ -3282,6 +3282,8 @@ end
 -- =====================================================================
 -- GUI
 -- =====================================================================
+local StatusPara
+do
 local Window = Rayfield:CreateWindow({
     Name = "lkimlam hub | " .. CurrentSeaName,
 })
@@ -3753,7 +3755,7 @@ pcall(function()
 end)
 
 -- Misc
-local StatusPara = MiscTab:CreateParagraph({Title = "Player Status", Content = "Loading..."})
+StatusPara = MiscTab:CreateParagraph({Title = "Player Status", Content = "Loading..."})
 MiscTab:CreateToggle({Name="Auto Stats", CurrentValue=BF.AutoStats, Flag="AS",
     Callback=function(v) BF.AutoStats=v end})
 MiscTab:CreateDropdown({Name="Stat", Options={"Melee","Defense","Sword","Gun","Demon Fruit"},
@@ -3869,10 +3871,12 @@ MiscTab:CreateButton({Name="Hop Random Server", Confirm=true, Callback=function(
 MiscTab:CreateButton({Name="Rejoin Server", Confirm=true, Callback=function()
     TeleportService:TeleportToPlaceInstance(PlaceId, game.JobId, player)
 end})
+end
 
 -- =====================================================================
 -- EYE BUTTON + 3-FINGER + K KEYBIND
 -- =====================================================================
+do
 local eyeGui = Instance.new("ScreenGui")
 eyeGui.Name = "BF_EYE"
 eyeGui.ResetOnSpawn = false
@@ -3943,6 +3947,7 @@ end)
 UIS.InputBegan:Connect(function(i, gp)
     if not gp and i.KeyCode == Enum.KeyCode.K then toggleMenuVisibility() end
 end)
+end
 
 -- =====================================================================
 -- NON-BLOCKING LOOPS (pcall protected)
@@ -4029,7 +4034,9 @@ RunService.Stepped:Connect(function()
     pcall(noclipStep)
 end)
 
-local fpsCounter, currentFPS, lastFPSReset = 0, 60, tick()
+local currentFPS = 60
+do
+local fpsCounter, lastFPSReset = 0, tick()
 local lastBringRender = 0
 local lastESPRender = 0
 local wasESPOff = true
@@ -4057,6 +4064,7 @@ RunService.RenderStepped:Connect(function()
         pcall(updateESP)
     end
 end)
+end
 
 task.spawn(function()
     while true do
