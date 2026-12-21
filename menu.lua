@@ -610,8 +610,8 @@ if not (Sea1 or Sea2 or Sea3) then
     elseif hasAny(map, {"Kingdom of Rose", "Cafe", "Green Zone", "Ice Castle"})
        or hasAny(locs, {"Kingdom of Rose", "Cafe", "Green Zone", "Forgotten Island"}) then
         Sea2 = true
-    elseif hasAny(map, {"Jungle", "Windmill", "Pirate Starter", "Marine Starter", "Fountain City", "Magma Village"})
-       or hasAny(locs, {"Jungle", "Starter Island", "Pirate Village", "Fountain City", "Frozen Village", "Marine Fortress"}) then
+    elseif hasAny(map, {"Jungle", "Windmill", "Pirate Starter", "Marine Starter", "Fountain City", "Magma Village", "Middle Town"})
+       or hasAny(locs, {"Jungle", "Starter Island", "Pirate Village", "Fountain City", "Frozen Village", "Marine Fortress", "Middle Town"}) then
         Sea1 = true
     end
 end
@@ -770,54 +770,105 @@ player.OnTeleport:Connect(function(state)
 end)
 
 local lastServerHopCall = 0
+local HopState = { failed = {}, list = {}, mode = "best", retries = 0 }
+
+local function tryNextHopServer()
+    if #HopState.list == 0 then return false end
+    local picked = nil
+    for i, s in ipairs(HopState.list) do
+        if not HopState.failed[s.id] then
+            picked = table.remove(HopState.list, i)
+            break
+        end
+    end
+    if not picked then return false end
+    HopState.failed[picked.id] = true
+    Rayfield:Notify({
+        Title = "Server Hop",
+        Content = string.format("Vao server: %d nguoi | Ping: %dms", picked.playing, picked.ping),
+        Duration = 3
+    })
+    queueScriptOnTeleport()
+    TeleportService:TeleportToPlaceInstance(PlaceId, picked.id, player)
+    return true
+end
+
+TeleportService.TeleportInitFailed:Connect(function(plr, result, errMsg)
+    if plr ~= player or #HopState.list == 0 or HopState.retries >= 5 then return end
+    HopState.retries = HopState.retries + 1
+    pcall(function()
+        local promptGui = CoreGui:FindFirstChild("RobloxPromptGui")
+        local overlay = promptGui and promptGui:FindFirstChild("promptOverlay")
+        local errPrompt = overlay and overlay:FindFirstChild("ErrorPrompt")
+        if errPrompt then errPrompt:Destroy() end
+    end)
+    Rayfield:Notify({
+        Title = "Server Hop Retry (" .. HopState.retries .. "/5)",
+        Content = "Server bi loi/day -> dang thu server khac...",
+        Duration = 2
+    })
+    task.delay(0.4, function()
+        tryNextHopServer()
+    end)
+end)
+
 local function serverHop(mode, force)
     if not force and tick() - lastServerHopCall < 15 then return end
     lastServerHopCall = tick()
-    local ok, req = pcall(function()
-        return game:HttpGet("https://games.roblox.com/v1/games/"..PlaceId.."/servers/Public?sortOrder=Asc&excludeFullGames=true&limit=100")
-    end)
+    HopState.mode = mode
+    HopState.retries = 0
+    HopState.list = {}
+
+    local url = "https://games.roblox.com/v1/games/"..PlaceId.."/servers/Public?sortOrder=Asc&excludeFullGames=true&limit=100"
+    local ok, req = pcall(function() return game:HttpGet(url) end)
     if not ok then return end
     local ok2, data = pcall(function() return HttpService:JSONDecode(req) end)
     if not ok2 or not data or not data.data then return end
-    local servers = {}
+
+    local preferred, fallback1P = {}, {}
     for _, s in ipairs(data.data) do
         if type(s.playing) == "number" and type(s.maxPlayers) == "number"
-           and s.playing < s.maxPlayers and s.id ~= game.JobId then
-            table.insert(servers, {
+           and s.playing < s.maxPlayers and s.id ~= game.JobId and not HopState.failed[s.id] then
+            local entry = {
                 id = s.id,
                 playing = s.playing,
                 ping = tonumber(s.ping) or 9999,
-            })
+            }
+            -- Tranh server 1 nguoi dang sap tat (hay gay loi 773), uu tien >= 2 nguoi truoc
+            if s.playing >= 2 then
+                table.insert(preferred, entry)
+            elseif s.playing == 1 then
+                table.insert(fallback1P, entry)
+            end
         end
     end
+
+    local servers = (#preferred > 0) and preferred or fallback1P
     if #servers == 0 then
+        -- Reset blacklist neu da thu het
+        HopState.failed = {}
         Rayfield:Notify({Title="Server Hop", Content="Khong tim thay server phu hop!", Duration=3})
         return
     end
-    local picked
+
     if mode == "best" then
         table.sort(servers, function(a, b)
             return (a.playing * 10 + a.ping) < (b.playing * 10 + b.ping)
         end)
-        picked = servers[1]
     elseif mode == true or mode == "low" then
         table.sort(servers, function(a, b)
             if a.playing == b.playing then return a.ping < b.ping end
             return a.playing < b.playing
         end)
-        picked = servers[1]
     else
-        picked = servers[math.random(1, #servers)]
+        for i = #servers, 2, -1 do
+            local j = math.random(1, i)
+            servers[i], servers[j] = servers[j], servers[i]
+        end
     end
-    if picked then
-        Rayfield:Notify({
-            Title = "Server Hop",
-            Content = string.format("Vao server: %d nguoi | Ping: %dms", picked.playing, picked.ping),
-            Duration = 3
-        })
-        queueScriptOnTeleport()
-        TeleportService:TeleportToPlaceInstance(PlaceId, picked.id, player)
-    end
+
+    HopState.list = servers
+    tryNextHopServer()
 end
 
 -- Khong tu load trang thai nut cu khi khoi dong; luon bat dau sach voi defaults (OFF)
