@@ -770,10 +770,12 @@ player.OnTeleport:Connect(function(state)
 end)
 
 local lastServerHopCall = 0
-local HopState = { failed = {}, list = {}, mode = "best", retries = 0 }
+local HopState = { failed = {}, list = {}, mode = "best", retries = 0, cursor = nil, active = false }
+
+local serverHop -- forward declaration
 
 local function tryNextHopServer()
-    if #HopState.list == 0 then return false end
+    if not HopState.active then return false end
     local picked = nil
     for i, s in ipairs(HopState.list) do
         if not HopState.failed[s.id] then
@@ -781,7 +783,14 @@ local function tryNextHopServer()
             break
         end
     end
-    if not picked then return false end
+    if not picked then
+        task.delay(1.5, function()
+            if HopState.active then
+                serverHop(HopState.mode, true, HopState.cursor)
+            end
+        end)
+        return false
+    end
     HopState.failed[picked.id] = true
     Rayfield:Notify({
         Title = "Server Hop",
@@ -794,7 +803,7 @@ local function tryNextHopServer()
 end
 
 TeleportService.TeleportInitFailed:Connect(function(plr, result, errMsg)
-    if plr ~= player or #HopState.list == 0 or HopState.retries >= 5 then return end
+    if plr ~= player or not HopState.active then return end
     HopState.retries = HopState.retries + 1
     pcall(function()
         local promptGui = CoreGui:FindFirstChild("RobloxPromptGui")
@@ -803,27 +812,37 @@ TeleportService.TeleportInitFailed:Connect(function(plr, result, errMsg)
         if errPrompt then errPrompt:Destroy() end
     end)
     Rayfield:Notify({
-        Title = "Server Hop Retry (" .. HopState.retries .. "/5)",
+        Title = "Server Hop Retry (#" .. HopState.retries .. ")",
         Content = "Server bi loi/day -> dang thu server khac...",
         Duration = 2
     })
-    task.delay(0.4, function()
+    task.delay(0.5, function()
         tryNextHopServer()
     end)
 end)
 
-local function serverHop(mode, force)
+serverHop = function(mode, force, nextCursor)
     if not force and tick() - lastServerHopCall < 15 then return end
     lastServerHopCall = tick()
+    HopState.active = true
     HopState.mode = mode
-    HopState.retries = 0
+    if not nextCursor then HopState.retries = 0 end
     HopState.list = {}
 
     local url = "https://games.roblox.com/v1/games/"..PlaceId.."/servers/Public?sortOrder=Asc&excludeFullGames=true&limit=100"
+    if nextCursor and nextCursor ~= "" then
+        url = url .. "&cursor=" .. tostring(nextCursor)
+    end
     local ok, req = pcall(function() return game:HttpGet(url) end)
-    if not ok then return end
-    local ok2, data = pcall(function() return HttpService:JSONDecode(req) end)
-    if not ok2 or not data or not data.data then return end
+    local ok2, data = ok and pcall(function() return HttpService:JSONDecode(req) end) or false, nil
+    if not ok2 or not data or not data.data then
+        HopState.cursor = nil
+        task.delay(2.5, function()
+            if HopState.active then serverHop(HopState.mode, true, nil) end
+        end)
+        return
+    end
+    HopState.cursor = data.nextPageCursor
 
     local preferred, fallback1P = {}, {}
     for _, s in ipairs(data.data) do
@@ -834,7 +853,6 @@ local function serverHop(mode, force)
                 playing = s.playing,
                 ping = tonumber(s.ping) or 9999,
             }
-            -- Tranh server 1 nguoi dang sap tat (hay gay loi 773), uu tien >= 2 nguoi truoc
             if s.playing >= 2 then
                 table.insert(preferred, entry)
             elseif s.playing == 1 then
@@ -845,9 +863,10 @@ local function serverHop(mode, force)
 
     local servers = (#preferred > 0) and preferred or fallback1P
     if #servers == 0 then
-        -- Reset blacklist neu da thu het
-        HopState.failed = {}
-        Rayfield:Notify({Title="Server Hop", Content="Khong tim thay server phu hop!", Duration=3})
+        if not HopState.cursor then HopState.failed = {} end
+        task.delay(2, function()
+            if HopState.active then serverHop(HopState.mode, true, HopState.cursor) end
+        end)
         return
     end
 
@@ -3953,6 +3972,11 @@ MiscTab:CreateButton({Name="Hop Low-Player Server", Confirm=true, Callback=funct
 MiscTab:CreateButton({Name="Hop Random Server", Confirm=true, Callback=function() serverHop(false, true) end})
 MiscTab:CreateButton({Name="Rejoin Server", Confirm=true, Callback=function()
     TeleportService:TeleportToPlaceInstance(PlaceId, game.JobId, player)
+end})
+MiscTab:CreateButton({Name="Stop Server Hop", Callback=function()
+    HopState.active = false
+    HopState.list = {}
+    Rayfield:Notify({Title="Server Hop", Content="Da dung Hop Server!", Duration=2})
 end})
 end
 
