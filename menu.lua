@@ -1910,15 +1910,30 @@ end
 -- =====================================================================
 -- FARM STEPS (Non-blocking per tick)
 -- =====================================================================
+local function cleanMobName(name)
+    return (tostring(name or ""):gsub("%s*%[Lv%.?%s*[%d,]+%]", ""):gsub("^%s+", ""):gsub("%s+$", ""))
+end
+
 local function findMobSpawnCF(mobName, fallbackCF)
+    local targetClean = cleanMobName(mobName)
     local wo = workspace:FindFirstChild("_WorldOrigin")
     local spawns = wo and wo:FindFirstChild("EnemySpawns")
     if spawns then
         for _, sp in ipairs(spawns:GetChildren()) do
-            local clean = sp.Name:gsub(" %[Lv%. %d+%]", "")
-            if clean == mobName or sp.Name:find(mobName, 1, true) then
+            local clean = cleanMobName(sp.Name)
+            if clean == targetClean or sp.Name:find(targetClean, 1, true) then
                 if sp:IsA("BasePart") then return sp.CFrame end
                 if sp:IsA("Model") and sp.PrimaryPart then return sp.PrimaryPart.CFrame end
+            end
+        end
+    end
+    local enemies = workspace:FindFirstChild("Enemies")
+    if enemies then
+        for _, mob in ipairs(enemies:GetChildren()) do
+            local clean = cleanMobName(mob.Name)
+            if clean == targetClean then
+                local mhrp = mob:FindFirstChild("HumanoidRootPart")
+                if mhrp then return mhrp.CFrame end
             end
         end
     end
@@ -1931,9 +1946,8 @@ local lastQuestLevel = -1
 local cachedLiveQuest = nil
 local function getLiveQuest(lvl)
     if lastQuestLevel == lvl and cachedLiveQuest then
-        if not cachedLiveQuest[6] then
-            cachedLiveQuest[6] = findMobSpawnCF(cachedLiveQuest[5], nil)
-        end
+        local liveSpawn = findMobSpawnCF(cachedLiveQuest[5], nil)
+        if liveSpawn then cachedLiveQuest[6] = liveSpawn end
         return cachedLiveQuest
     end
     if cachedQuestsModule == false and tick() - lastQM < 30 then return nil end
@@ -1947,12 +1961,19 @@ local function getLiveQuest(lvl)
     end
     if not cachedQuestsModule then return nil end
 
+    local minSeaLvl, maxSeaLvl = 1, 99999
+    if Sea1 then minSeaLvl, maxSeaLvl = 1, 699
+    elseif Sea2 then minSeaLvl, maxSeaLvl = 700, 1499
+    elseif Sea3 then minSeaLvl, maxSeaLvl = 1500, 99999 end
+
     local skip = {BartiloQuest=true, CitizenQuest=true, MarineQuest=true}
     local bestReq, bestQ = -1, nil
     for qName, qList in pairs(cachedQuestsModule) do
         if not skip[qName] and type(qList) == "table" then
             for qId, info in pairs(qList) do
-                if type(info) == "table" and type(info.LevelReq) == "number" and info.LevelReq <= lvl and type(info.Task) == "table" then
+                if type(info) == "table" and type(info.LevelReq) == "number"
+                   and info.LevelReq <= lvl and info.LevelReq >= minSeaLvl and info.LevelReq <= maxSeaLvl
+                   and type(info.Task) == "table" then
                     local mobName, count = next(info.Task)
                     if mobName and type(count) == "number" and count >= 5 and info.LevelReq > bestReq then
                         bestReq = info.LevelReq
@@ -1976,7 +1997,8 @@ local function getCurrentQuest()
     local live = getLiveQuest(lvl)
     if live then
         if not live[6] then
-            if type(live[3]) == "string" and live[3]:find("Submerged") then
+            local qn = type(live[3]) == "string" and live[3]:lower() or ""
+            if qn:find("submerged") or qn:find("deep") or qn:find("abyss") or (lvl >= 2650 and not qn:find("tiki")) then
                 live[6] = getSubmergedCF()
             else
                 live[6] = fallback[6]
@@ -2003,23 +2025,27 @@ local function stepFarmLevel()
         lockedFarmMob = nil
     end
 
-    if BF.AutoQuest and tick() - lastQuestInvoke >= 1.2 then
+    if BF.AutoQuest and tick() - lastQuestInvoke >= 1.5 then
         pcall(function()
             local questUI = player.PlayerGui:FindFirstChild("Main")
             local questFrame = questUI and questUI:FindFirstChild("Quest")
             if questFrame and questFrame.Visible then
-                if lastAcceptedQuestKey ~= questKey then
+                if lastAcceptedQuestKey and lastAcceptedQuestKey ~= questKey then
                     lastQuestInvoke = tick()
                     CommF:InvokeServer("AbandonQuest")
                     task.wait(0.15)
                     CommF:InvokeServer("StartQuest", questName, questId)
+                    task.wait(0.1)
                     if questFrame.Visible then
                         lastAcceptedQuestKey = questKey
                     end
+                elseif not lastAcceptedQuestKey then
+                    lastAcceptedQuestKey = questKey
                 end
             else
                 lastQuestInvoke = tick()
                 CommF:InvokeServer("StartQuest", questName, questId)
+                task.wait(0.1)
                 if questFrame and questFrame.Visible then
                     lastAcceptedQuestKey = questKey
                 end
@@ -2038,7 +2064,7 @@ local function stepFarmLevel()
     if lockedFarmMob and lockedFarmMob.Parent then
         local lhum = lockedFarmMob:FindFirstChildOfClass("Humanoid")
         local lhrp = lockedFarmMob:FindFirstChild("HumanoidRootPart")
-        local lclean = lockedFarmMob.Name:gsub(" %[Lv%. %d+%]", "")
+        local lclean = cleanMobName(lockedFarmMob.Name)
         if lhum and lhum.Health > 0 and lhrp and (lclean == mobName or lockedFarmMob.Name == mobName) then
             target = lockedFarmMob
         else
@@ -2051,7 +2077,7 @@ local function stepFarmLevel()
         if enemies then
             local bestD = 2500
             for _, mob in ipairs(enemies:GetChildren()) do
-                local cleanName = mob.Name:gsub(" %[Lv%. %d+%]", "")
+                local cleanName = cleanMobName(mob.Name)
                 if cleanName == mobName or mob.Name == mobName then
                     local hum = mob:FindFirstChildOfClass("Humanoid")
                     local mhrp = mob:FindFirstChild("HumanoidRootPart")
@@ -2080,7 +2106,8 @@ local function stepFarmLevel()
         if lastFarmAnchorCF and (hrp.Position - lastFarmAnchorCF.Position).Magnitude > 1500 then
             lastFarmAnchorCF = nil
         end
-        local isSubmerged = (mobCF and mobCF.Position.Y < -200) or (type(questName) == "string" and questName:find("Submerged"))
+        local qn = type(questName) == "string" and questName:lower() or ""
+        local isSubmerged = (mobCF and mobCF.Position.Y < -200) or qn:find("submerged") or qn:find("deep") or qn:find("abyss")
         if isSubmerged and hrp.Position.Y > -200 then
             travelToSubmergedIsland()
             return
