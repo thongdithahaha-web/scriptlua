@@ -1409,11 +1409,11 @@ local QuestData = {
     {2525, 2549, "TikiQuest2",       1, "Sun-kissed Warrior",   CFrame.new(-16350, 25, 1080)},
     {2550, 2574, "TikiQuest2",       2, "Isle Champion",        CFrame.new(-16600, 25, 1200)},
     {2575, 2599, "TikiQuest3",       1, "Serpent Hunter",       CFrame.new(-16650, 105, 1520)},
-    {2600, 2649, "TikiQuest3",       2, "Skull Slayer",         CFrame.new(-16800, 72, 1650)},
-    {2650, 2749, "SubmergedQuest1",  1, "Reef Bandit",          CFrame.new(10800, -1800, 9500)},
-    {2750, 2849, "SubmergedQuest2",  1, "Deepsea Guard",        CFrame.new(10800, -1800, 9500)},
-    {2850, 3000, "SubmergedQuest3",  1, "Abyssal Warrior",      CFrame.new(10800, -1800, 9500)},
-    {3001, 99999,"SubmergedQuest3",  2, "Abyssal Warrior",      CFrame.new(10800, -1800, 9500)},
+    {2600, 2624, "SubmergedQuest1",  1, "Reef Bandit",          CFrame.new(10800, -1800, 9500)},
+    {2625, 2649, "SubmergedQuest1",  2, "Coral Pirate",         CFrame.new(10800, -1800, 9500)},
+    {2650, 2674, "SubmergedQuest2",  1, "Sea Chanter",          CFrame.new(10800, -1800, 9500)},
+    {2675, 2699, "SubmergedQuest3",  1, "High Disciple",        CFrame.new(10800, -1800, 9500)},
+    {2700, 99999,"SubmergedQuest3",  2, "Grand Devotee",        CFrame.new(10800, -1800, 9500)},
 }
 
 local BossList = {
@@ -1975,9 +1975,15 @@ local function getLiveQuest(lvl)
                    and info.LevelReq <= lvl and info.LevelReq >= minSeaLvl and info.LevelReq <= maxSeaLvl
                    and type(info.Task) == "table" then
                     local mobName, count = next(info.Task)
-                    if mobName and type(count) == "number" and count >= 5 and info.LevelReq > bestReq then
-                        bestReq = info.LevelReq
-                        bestQ = {info.LevelReq, 99999, qName, qId, mobName, findMobSpawnCF(mobName, nil)}
+                    if mobName and type(count) == "number" and count >= 5 then
+                        local better = info.LevelReq > bestReq
+                        if not better and info.LevelReq == bestReq and bestQ then
+                            better = (tostring(qName) > tostring(bestQ[3])) or (qName == bestQ[3] and tonumber(qId) and tonumber(bestQ[4]) and tonumber(qId) > tonumber(bestQ[4]))
+                        end
+                        if better then
+                            bestReq = info.LevelReq
+                            bestQ = {info.LevelReq, 99999, qName, qId, mobName, findMobSpawnCF(mobName, nil)}
+                        end
                     end
                 end
             end
