@@ -2864,8 +2864,22 @@ local function triggerNearbySecretInteractions(hrp, range, flyToEach)
     range = range or 180
     local triggered = 0
     local targets = {}
+    local keywords = {
+        "secret", "puzzle", "button", "plate", "torch", "lever", "relic", "orb",
+        "book", "scroll", "crystal", "chest", "valve", "crane", "snowman", "zipline",
+        "cannon", "pearl", "computer", "terminal", "statue", "window", "door",
+        "secrets master", "janus", "captain"
+    }
+    local function matchesKeyword(str)
+        local low = str:lower()
+        for _, kw in ipairs(keywords) do
+            if low:find(kw, 1, true) then return true end
+        end
+        return false
+    end
+
     for _, d in ipairs(workspace:GetDescendants()) do
-        if d:IsA("ProximityPrompt") or d:IsA("ClickDetector") then
+        if d:IsA("ProximityPrompt") or d:IsA("ClickDetector") or d:IsA("TouchTransmitter") then
             local p = d.Parent
             local pos = nil
             if p and p:IsA("BasePart") then
@@ -2874,14 +2888,9 @@ local function triggerNearbySecretInteractions(hrp, range, flyToEach)
                 pos = p.PrimaryPart.Position
             end
             if pos and (hrp.Position - pos).Magnitude <= range then
-                local nl = ((p and p.Name or "") .. " " .. (p and p.Parent and p.Parent.Name or "")):lower()
-                if nl:find("secret") or nl:find("puzzle") or nl:find("button") or nl:find("plate")
-                   or nl:find("torch") or nl:find("lever") or nl:find("relic") or nl:find("orb")
-                   or nl:find("book") or nl:find("scroll") or nl:find("crystal") or nl:find("chest")
-                   or nl:find("valve") or nl:find("crane") or nl:find("snowman") or nl:find("zipline")
-                   or nl:find("cannon") or nl:find("pearl") or nl:find("computer") or nl:find("terminal")
-                   or nl:find("statue") or nl:find("window") or nl:find("door") then
-                    table.insert(targets, {obj = d, pos = pos})
+                local fullName = (p and p.Name or "") .. " " .. (p and p.Parent and p.Parent.Name or "")
+                if matchesKeyword(fullName) then
+                    table.insert(targets, {obj = d, part = p, pos = pos})
                 end
             end
         end
@@ -2897,7 +2906,15 @@ local function triggerNearbySecretInteractions(hrp, range, flyToEach)
         elseif t.obj:IsA("ClickDetector") and fireclickdetector then
             pcall(function() fireclickdetector(t.obj) end)
             triggered = triggered + 1
+        elseif t.obj:IsA("TouchTransmitter") and t.part and t.part:IsA("BasePart") and firetouchinterest then
+            pcall(function()
+                firetouchinterest(hrp, t.part, 0)
+                task.wait(0.05)
+                firetouchinterest(hrp, t.part, 1)
+            end)
+            triggered = triggered + 1
         end
+        clickSubmarineDialogue()
     end
     return triggered
 end
