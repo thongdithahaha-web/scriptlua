@@ -656,6 +656,7 @@ local defaults = {
     SelectedChip = "Flame", AutoBuyChip = false, AutoTradeFruitChip = false,
     AutoNextRaidIsland = false, AutoTrainV4 = false, AutoPullLever = false, AutoLawRaid = false,
     AutoTushita = false, AutoSoulGuitar = false, AutoCDK = false, AutoDojo = false,
+    AutoIslandSecrets = false,
     -- Misc
     SuperLagFix = false, Fullbright = false, AntiCheatSoft = false,
     AntiAFK = true, AntiKick = true, AntiBreak = true,
@@ -2767,6 +2768,66 @@ local function stepSpecialQuests()
     end
 end
 
+local lastSecretScan = 0
+local lastSecretWarn = 0
+local FirstSeaSecretRoute = {
+    "Start Island", "Jungle", "Pirate Village", "Desert", "Frozen Village",
+    "Marine Fortress", "Sky 1", "Prison", "Colosseum", "Magma Village",
+    "Underwater City", "Sky 2", "Fountain City"
+}
+
+local function triggerNearbySecretInteractions(hrp, range)
+    range = range or 120
+    local triggered = 0
+    for _, d in ipairs(workspace:GetDescendants()) do
+        if d:IsA("ProximityPrompt") or d:IsA("ClickDetector") then
+            local p = d.Parent
+            local pos = nil
+            if p and p:IsA("BasePart") then
+                pos = p.Position
+            elseif p and p:IsA("Model") and p.PrimaryPart then
+                pos = p.PrimaryPart.Position
+            end
+            if pos and (hrp.Position - pos).Magnitude <= range then
+                local nl = ((p and p.Name or "") .. " " .. (p and p.Parent and p.Parent.Name or "")):lower()
+                if nl:find("secret") or nl:find("puzzle") or nl:find("button") or nl:find("plate")
+                   or nl:find("torch") or nl:find("lever") or nl:find("relic") or nl:find("orb")
+                   or nl:find("book") or nl:find("scroll") or nl:find("crystal") or nl:find("chest") then
+                    if d:IsA("ProximityPrompt") and fireproximityprompt then
+                        pcall(function() fireproximityprompt(d) end)
+                        triggered = triggered + 1
+                    elseif d:IsA("ClickDetector") and fireclickdetector then
+                        pcall(function() fireclickdetector(d) end)
+                        triggered = triggered + 1
+                    end
+                end
+            end
+        end
+    end
+    return triggered
+end
+
+local function stepAutoIslandSecrets()
+    if not BF.AutoIslandSecrets then return end
+    if not Sea1 then
+        if tick() - lastSecretWarn > 8 then
+            lastSecretWarn = tick()
+            Rayfield:Notify({
+                Title = "Island Secrets (2800->3000)",
+                Content = "Hay qua First Sea (Bien 1) de lam 40 Island Secrets!",
+                Duration = 4
+            })
+        end
+        return
+    end
+    local hrp = getHRP()
+    if not hrp then return end
+    if tick() - lastSecretScan >= 1.2 then
+        lastSecretScan = tick()
+        pcall(triggerNearbySecretInteractions, hrp, 120)
+    end
+end
+
 local function stepAutoBounty()
     if not BF.AutoBounty then return end
     local hrp = getHRP()
@@ -3566,6 +3627,40 @@ SeaTab:CreateToggle({Name="Auto CDK Progress", CurrentValue=BF.AutoCDK, Flag="AC
     Callback=function(v) BF.AutoCDK=v end})
 SeaTab:CreateToggle({Name="Auto Dojo Trainer / Belts", CurrentValue=BF.AutoDojo, Flag="ADojo",
     Callback=function(v) BF.AutoDojo=v end})
+SeaTab:CreateSection("Lv 2800 -> 3000 (First Sea Secrets)")
+SeaTab:CreateParagraph({
+    Title = "Huong dan len Lv 2800 -> 3000",
+    Content = "Quai thuong dung tang EXP o Lv 2800. Quay ve First Sea giai 40 Island Secrets (+5 Secret Levels/Secret) de dat max Lv 3000."
+})
+SeaTab:CreateButton({Name="Travel to First Sea (Bien 1)", Confirm=true, Callback=function()
+    pcall(function() CommF:InvokeServer("TravelMain") end)
+end})
+SeaTab:CreateToggle({Name="Auto Interact Nearby Secrets (Sea 1)", CurrentValue=BF.AutoIslandSecrets, Flag="AISec",
+    Callback=function(v) BF.AutoIslandSecrets=v end})
+SeaTab:CreateButton({Name="Auto Tour 13 First Sea Islands (Scan)", Confirm=true, Callback=function()
+    if not Sea1 then
+        Rayfield:Notify({Title="Island Secrets", Content="Ban can o First Sea (Bien 1) truoc!", Duration=4})
+        return
+    end
+    task.spawn(function()
+        for _, islName in ipairs(FirstSeaSecretRoute) do
+            local cf = Islands[islName]
+            if cf then
+                Rayfield:Notify({Title="Secrets Tour", Content="Bay toi: " .. islName, Duration=2})
+                tweenTo(cf, BF.IslandFlySpeed, true)
+                local hrp = getHRP()
+                if hrp then
+                    local count = triggerNearbySecretInteractions(hrp, 250)
+                    if count > 0 then
+                        Rayfield:Notify({Title="Secrets Tour", Content="Da kich hoat " .. count .. " object tai " .. islName, Duration=2})
+                    end
+                end
+                task.wait(0.8)
+            end
+        end
+        Rayfield:Notify({Title="Secrets Tour", Content="Hoan thanh tour 13 dao First Sea!", Duration=4})
+    end)
+end})
 
 -- Fruit / Server
 FruitTab:CreateToggle({Name="Fruit Sniper", CurrentValue=BF.AdvancedFruitSniper, Flag="AFS",
@@ -3909,6 +4004,7 @@ task.spawn(function()
             end
             if BF.AutoBounty then stepAutoBounty() end
             if BF.AutoFarmKen then stepAutoFarmKen() end
+            if BF.AutoIslandSecrets then stepAutoIslandSecrets() end
             autoKillAura()
         end)
         task.wait(math.max(BF.AttackDelay or 0.03, 0.02))
