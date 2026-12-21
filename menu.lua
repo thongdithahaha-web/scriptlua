@@ -755,7 +755,10 @@ player.OnTeleport:Connect(function(state)
     end
 end)
 
-local function serverHop(mode)
+local lastServerHopCall = 0
+local function serverHop(mode, force)
+    if not force and tick() - lastServerHopCall < 15 then return end
+    lastServerHopCall = tick()
     local ok, req = pcall(function()
         return game:HttpGet("https://games.roblox.com/v1/games/"..PlaceId.."/servers/Public?sortOrder=Asc&excludeFullGames=true&limit=100")
     end)
@@ -1146,6 +1149,12 @@ local function clickSubmarineDialogue()
                                 pcall(function() conn:Fire() end)
                             end
                         end
+                        pcall(function()
+                            local pos = btn.AbsolutePosition + btn.AbsoluteSize / 2
+                            VirtualInputMgr:SendMouseButtonEvent(pos.X, pos.Y, 0, true, game, 1)
+                            task.wait(0.03)
+                            VirtualInputMgr:SendMouseButtonEvent(pos.X, pos.Y, 0, false, game, 1)
+                        end)
                         break
                     end
                 end
@@ -1401,10 +1410,10 @@ local QuestData = {
     {2550, 2574, "TikiQuest2",       2, "Isle Champion",        CFrame.new(-16600, 25, 1200)},
     {2575, 2599, "TikiQuest3",       1, "Serpent Hunter",       CFrame.new(-16650, 105, 1520)},
     {2600, 2649, "TikiQuest3",       2, "Skull Slayer",         CFrame.new(-16800, 72, 1650)},
-    {2650, 2749, "SubmergedQuest1",  1, "Reef Bandit",          CFrame.new(-16600, 25, 1200)},
-    {2750, 2849, "SubmergedQuest2",  1, "Deepsea Guard",        CFrame.new(-16650, 105, 1520)},
-    {2850, 3000, "SubmergedQuest3",  1, "Abyssal Warrior",      CFrame.new(-16800, 72, 1650)},
-    {3001, 99999,"SubmergedQuest3",  2, "Abyssal Warrior",      CFrame.new(-16800, 72, 1650)},
+    {2650, 2749, "SubmergedQuest1",  1, "Reef Bandit",          CFrame.new(10800, -1800, 9500)},
+    {2750, 2849, "SubmergedQuest2",  1, "Deepsea Guard",        CFrame.new(10800, -1800, 9500)},
+    {2850, 3000, "SubmergedQuest3",  1, "Abyssal Warrior",      CFrame.new(10800, -1800, 9500)},
+    {3001, 99999,"SubmergedQuest3",  2, "Abyssal Warrior",      CFrame.new(10800, -1800, 9500)},
 }
 
 local BossList = {
@@ -1918,7 +1927,15 @@ end
 
 local cachedQuestsModule = nil
 local lastQM = 0
+local lastQuestLevel = -1
+local cachedLiveQuest = nil
 local function getLiveQuest(lvl)
+    if lastQuestLevel == lvl and cachedLiveQuest then
+        if not cachedLiveQuest[6] then
+            cachedLiveQuest[6] = findMobSpawnCF(cachedLiveQuest[5], nil)
+        end
+        return cachedLiveQuest
+    end
     if cachedQuestsModule == false and tick() - lastQM < 30 then return nil end
     if not cachedQuestsModule then
         lastQM = tick()
@@ -1945,6 +1962,8 @@ local function getLiveQuest(lvl)
             end
         end
     end
+    lastQuestLevel = lvl
+    cachedLiveQuest = bestQ
     return bestQ
 end
 
@@ -1956,7 +1975,13 @@ local function getCurrentQuest()
     end
     local live = getLiveQuest(lvl)
     if live then
-        if not live[6] then live[6] = fallback[6] end
+        if not live[6] then
+            if type(live[3]) == "string" and live[3]:find("Submerged") then
+                live[6] = getSubmergedCF()
+            else
+                live[6] = fallback[6]
+            end
+        end
         return live
     end
     return fallback
@@ -1965,32 +1990,39 @@ end
 local lockedFarmMob = nil
 local lastFarmAnchorCF = nil
 local lastFarmAnchorMob = nil
+local lastAcceptedQuestKey = nil
+local lastQuestInvoke = 0
 local function stepFarmLevel()
     local q = getCurrentQuest()
     if not q then return end
     local questName, questId, mobName, mobCF = q[3], q[4], q[5], q[6]
+    local questKey = tostring(questName) .. ":" .. tostring(questId)
     if lastFarmAnchorMob ~= mobName then
         lastFarmAnchorMob = mobName
         lastFarmAnchorCF = nil
         lockedFarmMob = nil
     end
 
-    if BF.AutoQuest then
+    if BF.AutoQuest and tick() - lastQuestInvoke >= 1.2 then
         pcall(function()
             local questUI = player.PlayerGui:FindFirstChild("Main")
             local questFrame = questUI and questUI:FindFirstChild("Quest")
             if questFrame and questFrame.Visible then
-                local titleLbl = questFrame:FindFirstChild("Container")
-                    and questFrame.Container:FindFirstChild("QuestTitle")
-                    and questFrame.Container.QuestTitle:FindFirstChild("Title")
-                local needle = mobName:sub(1, math.max(#mobName - 1, 3))
-                if titleLbl and not titleLbl.Text:find(needle, 1, true) then
+                if lastAcceptedQuestKey ~= questKey then
+                    lastQuestInvoke = tick()
                     CommF:InvokeServer("AbandonQuest")
-                    task.wait(0.1)
+                    task.wait(0.15)
                     CommF:InvokeServer("StartQuest", questName, questId)
+                    if questFrame.Visible then
+                        lastAcceptedQuestKey = questKey
+                    end
                 end
             else
+                lastQuestInvoke = tick()
                 CommF:InvokeServer("StartQuest", questName, questId)
+                if questFrame and questFrame.Visible then
+                    lastAcceptedQuestKey = questKey
+                end
             end
         end)
     end
@@ -2045,15 +2077,17 @@ local function stepFarmLevel()
         fastAttack()
         autoSkill()
     else
-        local waitBase = lastFarmAnchorCF or mobCF
+        if lastFarmAnchorCF and (hrp.Position - lastFarmAnchorCF.Position).Magnitude > 1500 then
+            lastFarmAnchorCF = nil
+        end
+        local isSubmerged = (mobCF and mobCF.Position.Y < -200) or (type(questName) == "string" and questName:find("Submerged"))
+        if isSubmerged and hrp.Position.Y > -200 then
+            travelToSubmergedIsland()
+            return
+        end
+        local liveSpawnCF = findMobSpawnCF(mobName, nil)
+        local waitBase = lastFarmAnchorCF or liveSpawnCF or mobCF
         if waitBase then
-            local distToBase = (hrp.Position - waitBase.Position).Magnitude
-            local isSubmerged = (mobCF and mobCF.Position.Y < -200) or (type(questName) == "string" and questName:find("Submerged"))
-            -- Chỉ gọi đường tắt Tiki NPC khi THỰC SỰ chưa ở gần đảo (chưa thấy mob này & còn cách xa > 2500 studs)
-            if isSubmerged and not lastFarmAnchorCF and distToBase > 2500 and hrp.Position.Y > -200 then
-                travelToSubmergedIsland()
-                return
-            end
             local waitCF = CFrame.new(waitBase.Position + Vector3.new(0, BF.FarmHeight or 18, 0))
             if (hrp.Position - waitCF.Position).Magnitude > 35 then
                 tweenTo(waitCF, BF.TweenSpeed, true)
@@ -2312,6 +2346,13 @@ end
 -- SEA EVENTS / MIRAGE / KITSUNE / LEVIATHAN / QUESTS / PVP / KEN
 -- =====================================================================
 local lastBoatBuy = 0
+local webhookSent = {}
+local function notifyEventWebhook(key, title, desc)
+    if not BF.AutoWebhook or webhookSent[key] then return end
+    webhookSent[key] = true
+    sendWebhook(title, desc)
+end
+
 local function stepSeaEvents()
     local hrp = getHRP()
     if not hrp then return end
@@ -2362,12 +2403,6 @@ local function stepSeaEvents()
             end
         end
     end
-local webhookSent = {}
-local function notifyEventWebhook(key, title, desc)
-    if not BF.AutoWebhook or webhookSent[key] then return end
-    webhookSent[key] = true
-    sendWebhook(title, desc)
-end
 
     if BF.AutoMirage then
         local map = workspace:FindFirstChild("Map")
@@ -3700,9 +3735,9 @@ MiscTab:CreateButton({Name="Reset Config to Default", Confirm=true, Callback=fun
     Rayfield:Notify({Title="lkimlam hub", Content="Config reset! Re-execute script to refresh UI.", Duration=4})
 end})
 MiscTab:CreateSection("Server Hop")
-MiscTab:CreateButton({Name="Hop Best Server (Smooth + Low)", Confirm=true, Callback=function() serverHop("best") end})
-MiscTab:CreateButton({Name="Hop Low-Player Server", Confirm=true, Callback=function() serverHop(true) end})
-MiscTab:CreateButton({Name="Hop Random Server", Confirm=true, Callback=function() serverHop(false) end})
+MiscTab:CreateButton({Name="Hop Best Server (Smooth + Low)", Confirm=true, Callback=function() serverHop("best", true) end})
+MiscTab:CreateButton({Name="Hop Low-Player Server", Confirm=true, Callback=function() serverHop(true, true) end})
+MiscTab:CreateButton({Name="Hop Random Server", Confirm=true, Callback=function() serverHop(false, true) end})
 MiscTab:CreateButton({Name="Rejoin Server", Confirm=true, Callback=function()
     TeleportService:TeleportToPlaceInstance(PlaceId, game.JobId, player)
 end})
